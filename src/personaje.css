@@ -301,3 +301,30 @@ html, body {
   font: inherit; font-size: 13px; color: inherit; background: transparent; outline: none;
 }
 .juego-entrada:focus { border-color: var(--rosa); }
+
+/* ---------- Colores de los avisos según su tipo ---------- */
+/* Un color por tipo: borde y franja del globo, y franja del aviso en el chat. */
+[data-tipo] { --color-aviso: var(--rosa); }
+[data-tipo="recordatorio"] { --color-aviso: #f08c2e; }
+[data-tipo="calendario"]   { --color-aviso: #3b82f6; }
+[data-tipo="correo"]       { --color-aviso: #8b5cf6; }
+[data-tipo="pomodoro"]     { --color-aviso: #e5484d; }
+[data-tipo="bienestar"]    { --color-aviso: #22a06b; }
+[data-tipo="clima"]        { --color-aviso: #0ea5e9; }
+[data-tipo="resumen"]      { --color-aviso: #eab308; }
+[data-tipo="enfoque"]      { --color-aviso: #f43f5e; }
+[data-tipo="habito"]       { --color-aviso: #10b981; }
+[data-tipo="escena"]       { --color-aviso: #6366f1; }
+[data-tipo="actualizacion"]{ --color-aviso: #64748b; }
+
+#globo[data-tipo]:not([data-tipo=""]) {
+  border-color: var(--color-aviso);
+  border-left: 5px solid var(--color-aviso);
+  background: linear-gradient(color-mix(in srgb, var(--color-aviso) 9%, transparent), color-mix(in srgb, var(--color-aviso) 9%, transparent)), var(--panel);
+}
+#globo[data-tipo]:not([data-tipo=""]) #globo-ok { background: var(--color-aviso); }
+#globo[data-tipo]:not([data-tipo=""]) #globo-accion { border-color: var(--color-aviso); color: var(--color-aviso); }
+.msg.aviso[data-tipo] {
+  border-left: 4px solid var(--color-aviso);
+  background: color-mix(in srgb, var(--color-aviso) 12%, var(--burbuja-asistente));
+}

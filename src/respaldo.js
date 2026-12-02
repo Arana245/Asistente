@@ -14,6 +14,7 @@ function sinSecretos(config) {
   if (c.correo) c.correo.cuentas = [];
   if (c.calendario?.google) Object.assign(c.calendario.google, { clientSecretCifrado: '', refreshTokenCifrado: '', correo: '' });
   if (c.calendario?.microsoft) Object.assign(c.calendario.microsoft, { refreshTokenCifrado: '', correo: '' });
+  if (c.celular) Object.assign(c.celular, { telegramTokenCifrado: '', telegramChatId: '' });
   return c;
 }
 
@@ -66,7 +67,8 @@ async function restaurar(d) {
   for (const k of ['apiKeyCifrada', 'claveOpenAICifrada', 'chatgptAuthCifrada', 'chatgptHostId']) nueva[k] = actual[k];
   nueva.correo = { ...(nueva.correo || {}), cuentas: actual.correo.cuentas };
   nueva.calendario = actual.calendario;
+  if (nueva.celular && actual.celular) Object.assign(nueva.celular, { telegramTokenCifrado: actual.celular.telegramTokenCifrado, telegramChatId: actual.celular.telegramChatId });
   datos.reemplazarConfig(nueva);
 }
 
-module.exports = { exportar, leer, restaurar };
+module.exports = { exportar, leer, restaurar, _sinSecretos: sinSecretos };

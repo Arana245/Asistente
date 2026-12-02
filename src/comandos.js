@@ -6,6 +6,7 @@ const defs = {
   sitio: ['Dirección del sitio', 'Ejemplo: youtube.com'],
   nota: ['Texto de la nota', 'Escribe una nota o pendiente'],
   recordatorio: ['Mensaje del recordatorio', '¿Qué necesitas recordar?'],
+  escena: ['Nombre de la escena', 'Ejemplo: Modo trabajo'],
 };
 function mostrarModo(accion) {
   modo = accion;
@@ -14,7 +15,7 @@ function mostrarModo(accion) {
   $('#valor').placeholder = defs[accion][1];
   $('#etiqueta-fecha').hidden = accion !== 'recordatorio';
   $('#etiqueta-repetir').hidden = accion !== 'recordatorio';
-  $('#ejecutar').textContent = accion === 'app' || accion === 'sitio' ? 'Abrir' : accion === 'nota' ? 'Guardar' : 'Programar';
+  $('#ejecutar').textContent = accion === 'app' || accion === 'sitio' ? 'Abrir' : accion === 'nota' ? 'Guardar' : accion === 'escena' ? 'Activar' : 'Programar';
   if (accion === 'recordatorio') {
     const d = new Date(Date.now() + 30 * 60000); d.setMinutes(Math.ceil(d.getMinutes() / 5) * 5, 0, 0);
     $('#cuando').value = new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);

@@ -246,7 +246,7 @@ function iniciar(g) {
 }
 
 module.exports = {
-  iniciar, crearRecordatorio, cancelarRecordatorio, NOMBRES_REPETICION,
+  iniciar, crearRecordatorio, cancelarRecordatorio, NOMBRES_REPETICION, _siguienteFecha: siguienteFecha,
   iniciarPomodoro, detenerPomodoro, estadoPomodoro,
   programarBienestar, estaDormido: () => dormido,
   dentroDelHorario: () => dentroDelHorario(),

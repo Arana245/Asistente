@@ -14,6 +14,19 @@ const fs = require('fs');
 // memoria ni notas. Debe ir antes de cargar ./datos.
 app.setPath('userData', path.join(app.getPath('appData'), 'asistente-escritorio'));
 
+// Registro de errores: lo primero, para no perder fallos del arranque.
+const registro = require('./registro');
+registro.iniciar(app.getPath('userData'));
+// Errores y avisos de las páginas (consola del navegador) también se registran.
+app.on('web-contents-created', (_e, wc) => {
+  wc.on('console-message', (ev, nivelViejo, mensajeViejo) => {
+    const nivel = ev?.level ?? nivelViejo, mensaje = ev?.message ?? mensajeViejo;
+    if (nivel === 'error' || nivel === 3) registro.anotar('error', 'página ' + (wc.getURL().split('/').pop() || ''), mensaje);
+    else if (nivel === 'warning' || nivel === 2) registro.anotar('aviso', 'página ' + (wc.getURL().split('/').pop() || ''), mensaje);
+  });
+  wc.on('render-process-gone', (_ev, d) => registro.anotar('error', 'página', `El proceso de la página se cerró (${d.reason}).`));
+});
+
 const datos = require('./datos');
 const avisos = require('./avisos');
 const sistema = require('./sistema');
@@ -26,6 +39,10 @@ const ayudante = require('./ayudante');
 const clima = require('./clima');
 const estadisticas = require('./estadisticas');
 const actualizador = require('./actualizador');
+const enfoque = require('./enfoque');
+const escenas = require('./escenas');
+const celular = require('./celular');
+const habitos = require('./habitos');
 chatgptAuth.alCambiar(() => enviarEstado());
 
 // ---------- Rendimiento ----------
@@ -150,7 +167,7 @@ function crearVentana(id) {
   v.on('move', () => {
     clearTimeout(temporizador);
     temporizador = setTimeout(() => {
-      if (v.isDestroyed()) return;
+      if (v.isDestroyed() || asiento?.id === id) return; // sobre una ventana: no se guarda
       const b = v.getBounds();
       // Se guarda la posición del personaje (sin el espacio del chat).
       const xPersonaje = chatsAbiertos.has(id) ? b.x + ANCHO_CHAT : b.x;
@@ -158,7 +175,10 @@ function crearVentana(id) {
       datos.guardar();
     }, 800);
   });
-  v.on('closed', () => { ventanas.delete(id); chatsAbiertos.delete(id); });
+  v.on('closed', () => {
+    ventanas.delete(id); chatsAbiertos.delete(id);
+    if (asiento?.id === id) { asiento = null; ayudante.seguir(0); }
+  });
   ventanas.set(id, v);
   asegurarVisible(v);
   return v;
@@ -236,6 +256,8 @@ function estadoPublico(id) {
     decoraciones: c.decoraciones !== false, cumpleanos: c.cumpleanos || '',
     monitorVisible: !!c.monitor.visible,
     pantallaCompleta: c.pantallaCompleta,
+    subirseVentanas: c.subirseVentanas !== false, cambiarMonitor: c.cambiarMonitor !== false,
+    sentada: asiento?.id === id,
     anchoPersonaje: medidas().anchoPersonaje, anchoChat: ANCHO_CHAT,
   };
 }
@@ -249,6 +271,9 @@ function estadoAjustes() {
     resumenManana: c.resumenManana, estadisticas: estadisticas.ultimosDias(7),
     rutinasPersonalizadas: c.rutinasPersonalizadas || [],
     actualizaciones: { ...c.actualizaciones, ...actualizador.estado(), instalada: app.isPackaged },
+    enfoque: c.enfoque, escenas: escenas.lista(), celular: celular.estadoPublico(), habitos: habitos.listar(),
+    conversaciones: datos.idsDeConversaciones().map(cid => ({ id: cid, nombre: datos.buscarPersonaje(cid)?.nombre || 'Personaje eliminado' })),
+    noMolestarHasta: noMolestarHasta > Date.now() ? noMolestarHasta : 0,
   };
 }
 
@@ -403,6 +428,15 @@ function construirMenuBandeja() {
         click: () => { c.tamano = v; datos.guardar(); aplicarTamano(); enviarEstado(); },
       })),
     },
+    {
+      label: 'Escenas',
+      submenu: [
+        ...c.escenas.map(e => ({ label: `${e.emoji} ${e.nombre}`, click: () => activarEscena(e.nombre).catch(err => console.warn('Escena:', err.message)) })),
+        ...(c.escenas.length ? [{ type: 'separator' }] : []),
+        ...(noMolestarHasta > Date.now() ? [{ label: `Reanudar avisos (en pausa hasta las ${new Date(noMolestarHasta).toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' })})`, click: () => noMolestar(0) }] : []),
+        { label: 'Editar escenas…', click: () => abrirAjustes('enfoque') },
+      ],
+    },
     { label: 'Panel de rendimiento', type: 'checkbox', checked: !!c.monitor.visible, click: (i) => mostrarMonitor(i.checked) },
     { label: 'Modo ahorro de energía', type: 'checkbox', checked: !!c.ahorro, click: (i) => { c.ahorro = i.checked; datos.guardar(); enviarEstado(); } },
     { label: 'Pasear por la pantalla', type: 'checkbox', checked: c.pasear, click: (i) => { c.pasear = i.checked; datos.guardar(); enviarEstado(); } },
@@ -455,7 +489,100 @@ function registrarAtajo() {
   }
   try { globalShortcut.register('Control+Shift+K', abrirComandos); } catch { /* atajo ocupado */ }
   try { globalShortcut.register(ATAJO_MICROFONO, activarMicrofono); } catch { /* atajo ocupado */ }
+  try { if (!globalShortcut.register(ATAJO_EXPLICAR, explicarSeleccion)) console.warn('El atajo Ctrl+Shift+E lo usa otro programa.'); } catch { /* atajo ocupado */ }
 }
+
+// ---------- Explicar o traducir el texto seleccionado (Ctrl+Shift+E) ----------
+// Copia la selección del programa activo (y luego devuelve el portapapeles
+// como estaba), abre una ventanita junto al cursor y le pide a la IA.
+
+const ATAJO_EXPLICAR = 'Control+Shift+E';
+let ventanaExplicacion = null;
+let textoExplicacion = '';
+let peticionExplicacion = null;
+const INSTRUCCIONES_EXPLICAR = {
+  explicar: 'Explícame este texto de forma clara y sencilla, en pocas frases. Si hay términos técnicos, explícalos.',
+  traducir: 'Traduce este texto (al español si está en otro idioma, o al inglés si está en español). Devuelve solo la traducción.',
+  resumir: 'Resume este texto en 2 a 4 viñetas cortas.',
+  corregir: 'Corrige la ortografía, la gramática y la redacción de este texto. Devuelve solo el texto corregido.',
+};
+
+async function explicarSeleccion() {
+  const { clipboard } = require('electron');
+  // Se guarda el portapapeles para devolverlo como estaba.
+  // (En Electron reciente algunas lecturas pueden devolver promesas: se esperan.)
+  const antes = { text: await clipboard.readText(), html: await clipboard.readHTML(), image: await clipboard.readImage() };
+  let texto = '';
+  try {
+    clipboard.clear();
+    await ayudante.copiarSeleccion();
+    texto = String(await clipboard.readText() || '').trim();
+  } catch (e) { console.warn('Copiar selección:', e.message); }
+  finally {
+    setTimeout(() => {
+      const restaurar = {};
+      if (antes.text) restaurar.text = antes.text;
+      if (antes.html) restaurar.html = antes.html;
+      if (!antes.image.isEmpty()) restaurar.image = antes.image;
+      if (Object.keys(restaurar).length) clipboard.write(restaurar); else clipboard.clear();
+    }, 200);
+  }
+  textoExplicacion = texto.slice(0, 12000);
+  abrirVentanaExplicacion();
+}
+
+function abrirVentanaExplicacion() {
+  const c = screen.getCursorScreenPoint();
+  const area = screen.getDisplayNearestPoint(c).workArea;
+  const ancho = 440, alto = 320;
+  const x = Math.round(Math.min(Math.max(area.x, c.x + 12), area.x + area.width - ancho));
+  const y = Math.round(Math.min(Math.max(area.y, c.y + 16), area.y + area.height - alto));
+  const enviarTexto = () => ventanaExplicacion?.webContents.send('explicacion', { tipo: 'texto', texto: textoExplicacion });
+  if (ventanaExplicacion) {
+    ventanaExplicacion.setPosition(x, y);
+    ventanaExplicacion.show(); ventanaExplicacion.focus();
+    enviarTexto();
+    return;
+  }
+  ventanaExplicacion = new BrowserWindow({
+    width: ancho, height: alto, x, y, frame: false, transparent: true, resizable: true, minWidth: 320, minHeight: 200,
+    skipTaskbar: true, alwaysOnTop: true, show: false, backgroundColor: '#00000000',
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, spellcheck: false },
+  });
+  ventanaExplicacion.loadURL('app://local/explicacion.html');
+  ventanaExplicacion.once('ready-to-show', () => { ventanaExplicacion.show(); ventanaExplicacion.focus(); enviarTexto(); });
+  ventanaExplicacion.on('blur', () => setTimeout(() => { if (ventanaExplicacion && !ventanaExplicacion.isFocused()) ventanaExplicacion.close(); }, 150));
+  ventanaExplicacion.on('closed', () => { peticionExplicacion?.abort(); ventanaExplicacion = null; });
+}
+
+ipcMain.handle('explicacion-accion', async (e, { modo }) => {
+  const wc = e.sender;
+  const instruccion = INSTRUCCIONES_EXPLICAR[modo];
+  if (!instruccion || !textoExplicacion) return false;
+  peticionExplicacion?.abort();
+  const control = new AbortController();
+  peticionExplicacion = control;
+  const p = datos.buscarPersonaje(ventanaPrincipal()[0]) || config().personajes[0] || { id: '_rapido', nombre: 'Asistente', personalidad: '' };
+  try {
+    await ia.conversar({
+      personaje: { ...p, id: '_rapido' }, texto: instruccion, adjuntos: { portapapeles: textoExplicacion }, senal: control.signal,
+      alTexto: (t) => { if (!wc.isDestroyed()) wc.send('explicacion', { tipo: 'delta', t }); },
+      alExpresion: () => {}, alHerramienta: () => {},
+      ctx: { personajeId: null, avisarCambio: () => {}, capturar: async () => { throw new Error('no disponible'); } },
+    });
+    if (!wc.isDestroyed()) wc.send('explicacion', { tipo: 'fin' });
+  } catch (err) {
+    if (!control.signal.aborted) {
+      registro.anotar('error', 'explicar', err?.message || err);
+      if (!wc.isDestroyed()) wc.send('explicacion', { tipo: 'error', error: ia.mensajeDeError(err) });
+    }
+  } finally {
+    datos.borrarConversacion('_rapido'); // no se guarda historial de esto
+    if (peticionExplicacion === control) peticionExplicacion = null;
+  }
+  return true;
+});
+ipcMain.on('explicacion-cerrar', () => ventanaExplicacion?.close());
 
 function activarMicrofono() {
   if (avisos.ocultarPersonajes() || (enPantallaCompleta && config().pantallaCompleta.ocultar)) return;
@@ -513,7 +640,24 @@ function aplicarPantallaCompleta(activo) {
   construirMenuBandeja();
 }
 
+// "No molestar" temporal (lo activan las escenas): los avisos no urgentes se
+// guardan en el Centro de avisos y salen al terminar.
+let noMolestarHasta = 0;
+const URGENTES = ['recordatorio', 'calendario', 'pomodoro', 'habito', 'escena'];
+function noMolestar(minutos) {
+  noMolestarHasta = minutos > 0 ? Date.now() + minutos * 60000 : 0;
+  construirMenuBandeja();
+}
+
 function entregarAviso(aviso) {
+  // Al celular (si está configurado); solo la primera vez, no al repetirse.
+  if (!aviso.historialId) celular.quizaEnviar(aviso);
+  if (Date.now() < noMolestarHasta && !URGENTES.includes(aviso.tipo)) {
+    if (['bienestar', 'enfoque'].includes(aviso.tipo)) return;
+    if (aviso.historialId) centroAvisos.posponerHasta(aviso.historialId, noMolestarHasta);
+    else centroAvisos.registrar(aviso, noMolestarHasta);
+    return;
+  }
   if (enPantallaCompleta) {
     if (aviso.tipo === 'bienestar') return;
     const n = aviso.historialId ? null : centroAvisos.registrar(aviso);
@@ -631,6 +775,115 @@ function seguirCursor() {
   }, 250);
 }
 
+// ---------- Subirse a las ventanas ----------
+// El ayudante dice cuál es la ventana activa (solo si la función está
+// encendida). Un personaje puede subirse a su borde de arriba y caminar
+// por él; si la ventana se mueve lo acompaña, y si se cierra, se minimiza o
+// se maximiza, se baja al suelo. Solo un personaje a la vez.
+
+let asiento = null; // { id, hwnd, offset, rect }
+
+function actualizarVigiaVentanas() {
+  const c = config();
+  const activo = c.subirseVentanas !== false && c.pasear && !c.ahorro;
+  ayudante.foco('ventanas', activo);
+  if (!activo && asiento) bajarDeVentana(asiento.id);
+}
+
+// Rectángulo del ayudante (píxeles reales) a coordenadas de Electron.
+const aDip = (r) => { try { return screen.screenToDipRect(null, r); } catch { return r; } };
+const PROGRAMAS_PROPIOS = /^(asistente|electron)$/i;
+let pruebaVentanaPropia = false; // solo el modo de prueba se sube a una ventana propia
+
+// ¿Sirve la ventana activa para subirse? Devuelve su rectángulo o null.
+function ventanaParaSubirse(id) {
+  const va = ayudante.ventanaActiva();
+  const v = ventanas.get(id);
+  if (!va || !v || va.maximizada || (!pruebaVentanaPropia && PROGRAMAS_PROPIOS.test(va.programa)) || !va.titulo) return null;
+  if (/^(Program Manager|Barra de tareas|Taskbar)$/i.test(va.titulo)) return null;
+  const r = aDip(va.rect);
+  const { anchoPersonaje } = medidas();
+  const b = v.getBounds();
+  const area = screen.getDisplayMatching(r).workArea;
+  if (r.width < anchoPersonaje * 1.3 || r.height < 120) return null;
+  if (r.y - b.height + 40 < area.y) return null; // no cabe arriba (el espacio del globo puede salirse)
+  if (r.y > area.y + area.height - 150) return null;
+  return { hwnd: va.hwnd, rect: r };
+}
+
+function colocarSobre(id, rect) {
+  const v = ventanas.get(id);
+  if (!v || !asiento) return;
+  const { anchoPersonaje } = medidas();
+  const b = v.getBounds();
+  const min = rect.x - anchoPersonaje * 0.2, max = rect.x + rect.width - anchoPersonaje * 0.8;
+  const izqPersonaje = Math.max(min, Math.min(max, rect.x + asiento.offset));
+  v.setBounds({ x: Math.round(izqPersonaje + anchoPersonaje - b.width), y: Math.round(rect.y - b.height + 6), width: b.width, height: b.height });
+  v.webContents.send('sentada', { activo: true, minX: Math.round(min + anchoPersonaje - b.width), maxX: Math.round(max + anchoPersonaje - b.width) });
+}
+
+function bajarDeVentana(id) {
+  if (!asiento || asiento.id !== id) return;
+  asiento = null;
+  ayudante.seguir(0);
+  const v = ventanas.get(id);
+  if (!v || v.isDestroyed()) return;
+  const b = v.getBounds();
+  const area = screen.getDisplayMatching(b).workArea;
+  v.setPosition(b.x, area.y + area.height - b.height);
+  v.webContents.send('sentada', { activo: false });
+  v.webContents.send('reaccion', { tipo: 'aterrizar' });
+}
+
+ayudante.alRect(({ hwnd, rect, estado }) => {
+  if (!asiento || hwnd !== asiento.hwnd) return;
+  if (estado !== 'ok') { bajarDeVentana(asiento.id); return; }
+  asiento.rect = aDip(rect);
+  colocarSobre(asiento.id, asiento.rect);
+});
+
+// El personaje pide subirse: devuelve dónde ponerse (debajo de la ventana).
+ipcMain.handle('subir-a-ventana', (e) => {
+  const id = idDe(e);
+  if (!id || asiento || chatsAbiertos.has(id)) return null;
+  const objetivo = ventanaParaSubirse(id);
+  if (!objetivo) return null;
+  const v = ventanas.get(id);
+  const b = v.getBounds();
+  const { anchoPersonaje } = medidas();
+  const r = objetivo.rect;
+  const izq = r.x + Math.random() * Math.max(0, r.width - anchoPersonaje);
+  return { hwnd: objetivo.hwnd, x: Math.round(izq + anchoPersonaje - b.width) };
+});
+// Ya caminó hasta debajo: salta y se sube.
+ipcMain.handle('subir-confirmar', (e, hwnd) => {
+  const id = idDe(e);
+  const objetivo = id && ventanaParaSubirse(id);
+  if (!objetivo || objetivo.hwnd !== hwnd || asiento) return false;
+  const v = ventanas.get(id);
+  const b = v.getBounds();
+  const { anchoPersonaje } = medidas();
+  asiento = { id, hwnd, rect: objetivo.rect, offset: b.x + b.width - anchoPersonaje - objetivo.rect.x };
+  colocarSobre(id, objetivo.rect);
+  ayudante.seguir(hwnd);
+  return true;
+});
+ipcMain.handle('bajar-de-ventana', (e) => { bajarDeVentana(idDe(e)); return true; });
+
+// ---------- Cambiar de monitor ----------
+// El personaje camina hasta el borde y aparece en el borde del otro monitor,
+// a la altura de su barra de tareas.
+ipcMain.handle('cambiar-pantalla', (e, { id: idPantalla, lado }) => {
+  const v = ventanas.get(idDe(e));
+  const d = screen.getAllDisplays().find(x => x.id === idPantalla);
+  if (!v || !d || asiento?.id === idDe(e)) return null;
+  const b = v.getBounds();
+  const a = d.workArea;
+  const x = lado === 'izquierda' ? a.x + a.width - b.width + 10 : a.x - 10;
+  v.setPosition(Math.round(x), Math.round(a.y + a.height - b.height));
+  return { ventana: v.getBounds(), area: a };
+});
+
 // ---------- IPC: ventana del personaje ----------
 
 ipcMain.handle('obtener-estado', (e) => {
@@ -639,8 +892,15 @@ ipcMain.handle('obtener-estado', (e) => {
 });
 ipcMain.on('ignorar-mouse', (e, ignorar) => { const v = ventanas.get(idDe(e)); v?.setIgnoreMouseEvents(ignorar, { forward: true }); });
 ipcMain.on('mover-ventana', (e, { dx, dy }) => {
-  const v = ventanas.get(idDe(e));
+  const id = idDe(e);
+  const v = ventanas.get(id);
   if (!v) return;
+  // Si está sobre una ventana: caminar por el borde actualiza su lugar;
+  // arrastrarla hacia arriba o abajo la baja.
+  if (asiento?.id === id) {
+    if (dy) { asiento = null; ayudante.seguir(0); v.webContents.send('sentada', { activo: false }); }
+    else asiento.offset += dx;
+  }
   const [x, y] = v.getPosition();
   v.setPosition(Math.round(x + dx), Math.round(y + dy));
 });
@@ -653,7 +913,11 @@ ipcMain.handle('obtener-limites', (e) => {
   const v = ventanas.get(idDe(e));
   if (!v) return null;
   const b = v.getBounds();
-  return { ventana: b, area: screen.getDisplayMatching(b).workArea, chatAbierto: chatsAbiertos.has(idDe(e)) };
+  const pantalla = screen.getDisplayMatching(b);
+  return {
+    ventana: b, area: pantalla.workArea, chatAbierto: chatsAbiertos.has(idDe(e)),
+    pantallaId: pantalla.id, pantallas: screen.getAllDisplays().map(d => ({ id: d.id, area: d.workArea })),
+  };
 });
 ipcMain.handle('historial', (e) => datos.historialVisible(idDe(e)));
 ipcMain.handle('leer-portapapeles', async () => (await sistema.leerPortapapeles()).slice(0, 20000));
@@ -757,6 +1021,8 @@ ipcMain.handle('chat-enviar', async (e, { texto, adjuntos }) => {
         personajeId: id,
         ventana: v,
         mostrarMonitor,
+        activarEscena,
+        alHabito: celebrarHabito,
         capturar: () => sistema.capturarPantalla(v ? screen.getDisplayMatching(v.getBounds()) : undefined, [...ventanas.values(), ventanaAjustes]),
         avisarCambio: () => ventanaAjustes?.webContents.send('estado', estadoAjustes()),
       },
@@ -764,6 +1030,7 @@ ipcMain.handle('chat-enviar', async (e, { texto, adjuntos }) => {
     return { ok: true };
   } catch (err) {
     if (control.signal.aborted) return { ok: false, cancelado: true };
+    registro.anotar('error', 'chat', `${config().proveedor}:`, err?.status || '', err?.message || err);
     return { ok: false, error: ia.mensajeDeError(err) };
   } finally {
     if (peticiones.get(id) === control) peticiones.delete(id);
@@ -847,7 +1114,7 @@ ipcMain.handle('guardar-ajustes', (_e, cambios) => {
   const c = config();
   const permitidos = ['proveedor', 'modeloClaude', 'modeloOpenAI', 'modeloChatGPT', 'modeloOllama', 'urlOllama', 'tamano', 'siempreEncima', 'saludosAleatorios',
     'pasear', 'iniciarConWindows', 'ahorro', 'atajo', 'nombreAsistente', 'nombreUsuario', 'bienestar', 'platicarEntreEllos', 'pomodoro', 'voz', 'horarioDescanso',
-    'decoraciones'];
+    'decoraciones', 'subirseVentanas', 'cambiarMonitor'];
   if ('pantallaCompleta' in cambios) {
     c.pantallaCompleta = { ocultar: !!cambios.pantallaCompleta?.ocultar };
     aplicarPantallaCompleta(ayudante.pantallaCompleta());
@@ -855,6 +1122,7 @@ ipcMain.handle('guardar-ajustes', (_e, cambios) => {
   if ('actualizaciones' in cambios) { c.actualizaciones = { auto: !!cambios.actualizaciones?.auto }; actualizador.programar(); }
   const antes = { tamano: c.tamano, atajo: c.atajo };
   for (const k of permitidos) if (k in cambios) c[k] = cambios[k];
+  if (['subirseVentanas', 'pasear', 'ahorro'].some(k => k in cambios)) actualizarVigiaVentanas();
   if ('horarioDescanso' in cambios) {
     const h = cambios.horarioDescanso || {}, hhmm = (v, d) => /^([01]\d|2[0-3]):[0-5]\d$/.test(v) ? v : d;
     c.horarioDescanso = { activo: !!h.activo, inicio: hhmm(h.inicio, '22:00'), fin: hhmm(h.fin, '07:00'), ocultarPersonajes: h.ocultarPersonajes !== false, silenciarAvisos: h.silenciarAvisos !== false };
@@ -903,6 +1171,94 @@ ipcMain.handle('recordatorio-cancelar', (_e, id) => { avisos.cancelarRecordatori
 ipcMain.handle('aviso-marcar', (_e, { id, leido }) => { centroAvisos.marcarLeido(id, leido); enviarEstado(); return true; });
 ipcMain.handle('aviso-posponer', (_e, { id, minutos }) => { centroAvisos.posponer(id, minutos); enviarEstado(); return true; });
 ipcMain.handle('avisos-limpiar', () => { centroAvisos.limpiar(); enviarEstado(); return true; });
+
+// ---------- Diagnóstico ----------
+
+ipcMain.handle('diagnostico-listar', () => ({
+  entradas: registro.listar().slice(0, 100),
+  info: [
+    `Asistente ${app.getVersion()}${app.isPackaged ? '' : ' (desarrollo)'}`,
+    `Windows ${require('os').release()} · Electron ${process.versions.electron}`,
+    `IA: ${config().proveedor} · personajes en pantalla: ${ventanas.size}`,
+    `Ayudante nativo: ${ayudante.disponible() ? 'activo' : 'no disponible'}`,
+  ].join('\n'),
+}));
+ipcMain.handle('diagnostico-abrir', () => { const r = registro.ruta(); if (r) shell.showItemInFolder(r); return true; });
+ipcMain.handle('diagnostico-limpiar', () => { registro.limpiar(); return true; });
+
+// ---------- Celular ----------
+
+ipcMain.handle('celular-guardar', (_e, d) => {
+  try { celular.guardar(d || {}); enviarEstadoAjustes(); return { ok: true }; }
+  catch (err) { return { ok: false, error: err.message }; }
+});
+ipcMain.handle('celular-probar', async () => {
+  try { await celular.enviar('🤖 Asistente', '¡Hola! Así te llegarán los avisos cuando no estés en la PC.'); return { ok: true }; }
+  catch (err) { registro.anotar('error', 'celular', err.message); return { ok: false, error: err.message }; }
+});
+ipcMain.handle('celular-detectar-chat', async () => {
+  try { const nombre = await celular.detectarChat(); enviarEstadoAjustes(); return { ok: true, nombre }; }
+  catch (err) { return { ok: false, error: err.message }; }
+});
+
+// ---------- Enfoque y escenas ----------
+
+ipcMain.handle('enfoque-guardar', (_e, d) => {
+  enfoque.guardar(d || {});
+  enfoque.alPomodoro(avisos.estadoPomodoro());
+  enviarEstadoAjustes(); return true;
+});
+ipcMain.handle('escenas-guardar', (_e, lista) => {
+  try { escenas.guardar(lista); construirMenuBandeja(); enviarEstadoAjustes(); return { ok: true }; }
+  catch (err) { return { ok: false, error: err.message }; }
+});
+ipcMain.handle('escena-activar', async (_e, nombre) => ({ ok: true, texto: await activarEscena(nombre) }));
+
+async function activarEscena(nombre) {
+  const texto = await escenas.activar(nombre, {
+    iniciarPomodoro: () => avisos.iniciarPomodoro(),
+    detenerPomodoro: () => avisos.detenerPomodoro(),
+    noMolestar,
+  });
+  if (!texto.startsWith('No encontré')) entregarAviso({ tipo: 'escena', persistente: false, texto: texto.split('\n')[0] });
+  enviarEstadoAjustes();
+  return texto;
+}
+
+// ---------- Hábitos ----------
+
+// Celebra cuando se cumple la meta del día o se llega a una racha especial.
+function celebrarHabito(r) {
+  const h = r.habito;
+  if (r.hito) entregarAviso({ tipo: 'habito', persistente: false, celebrar: true, texto: `🔥 ¡${r.hito} días seguidos con "${h.nombre}"! Eres increíble.` });
+  else if (r.cumplioHoy) entregarAviso({ tipo: 'habito', persistente: false, celebrar: true, texto: `${h.emoji} ¡Meta de hoy cumplida: ${h.nombre}! Racha: ${h.racha} día${h.racha === 1 ? '' : 's'}.` });
+}
+ipcMain.handle('habito-guardar', (_e, d) => {
+  try { habitos.guardarHabito(d || {}); enviarEstadoAjustes(); return { ok: true }; }
+  catch (err) { return { ok: false, error: err.message }; }
+});
+ipcMain.handle('habito-borrar', (_e, id) => { habitos.borrar(id); enviarEstadoAjustes(); return true; });
+ipcMain.handle('habito-sumar', (_e, { id, cantidad }) => {
+  try { const r = habitos.sumar(id, cantidad); celebrarHabito(r); enviarEstadoAjustes(); return { ok: true }; }
+  catch (err) { return { ok: false, error: err.message }; }
+});
+
+// ---------- Conversaciones: buscar y exportar ----------
+
+ipcMain.handle('conversaciones-buscar', (_e, q) => datos.buscarEnConversaciones(q));
+ipcMain.handle('conversacion-exportar', async (_e, id) => {
+  const texto = datos.exportarConversacion(id);
+  if (!texto) return { ok: false, error: 'Ese personaje todavía no tiene conversación guardada.' };
+  const nombre = (datos.buscarPersonaje(id)?.nombre || 'conversacion').replace(/[\\/:*?"<>|]+/g, ' ').trim();
+  const r = await dialog.showSaveDialog(ventanaAjustes, {
+    title: 'Guardar conversación',
+    defaultPath: path.join(app.getPath('documents'), `Conversación con ${nombre}.md`),
+    filters: [{ name: 'Texto (Markdown)', extensions: ['md'] }, { name: 'Texto', extensions: ['txt'] }],
+  });
+  if (r.canceled || !r.filePath) return { ok: false, cancelado: true };
+  await fs.promises.writeFile(r.filePath, texto, 'utf8');
+  return { ok: true, ruta: r.filePath };
+});
 
 // ---------- Rutina: clima, resumen de la mañana, cumpleaños ----------
 
@@ -1108,6 +1464,7 @@ ipcMain.handle('comando-ejecutar', async (_e, d = {}) => {
         setTimeout(() => v?.webContents.send('reaccion', { tipo: 'capturar-zona' }), 600);
         break;
       }
+      case 'escena': mensaje = (await activarEscena(d.texto)).split('\n')[0]; if (mensaje.startsWith('No encontré')) return { ok: false, error: mensaje }; break;
       case 'monitor': mostrarMonitor(!config().monitor.visible); mensaje = config().monitor.visible ? 'Panel de rendimiento visible.' : 'Panel de rendimiento oculto.'; break;
       case 'juegos': { abrirChatPrincipal(); const [, v] = ventanaPrincipal(); setTimeout(() => v?.webContents.send('juegos'), 600); break; }
       case 'resumen': await resumenDiario(true); break;
@@ -1150,13 +1507,7 @@ ipcMain.handle('chatgpt-modelos', async () => {
 async function avisarCorreos(cuenta, mensajes) {
   const servicio = cuenta.tipo === 'gmail' ? 'Gmail' : 'Hotmail';
   const silenciados = (config().correo.remitentesSilenciados || []).map(s => s.toLocaleLowerCase());
-  // Se compara con el nombre y con la dirección del remitente (un correo
-  // completo o un dominio, p. ej. "promociones.ejemplo.com").
-  const silenciado = (m) => {
-    const nombre = String(m.de || '').toLocaleLowerCase(), dir = String(m.deDireccion || '');
-    return silenciados.some(s => dir === s || dir.endsWith('@' + s) || dir.endsWith('.' + s) || (s.length > 3 && nombre.includes(s)));
-  };
-  mensajes = mensajes.filter(m => !silenciado(m));
+  mensajes = mensajes.filter(m => !require('./filtros').estaSilenciado(m, silenciados));
   if (!mensajes.length) return;
   if (mensajes.length > 3) {
     const remitentes = [...new Set(mensajes.map(m => m.de))].slice(0, 3).join(', ');
@@ -1169,7 +1520,7 @@ async function avisarCorreos(cuenta, mensajes) {
       try { extra = await ia.resumirCorreo(m); } catch (e) { console.warn('Resumen de correo:', e.message); }
     }
     const texto = `📧 ${extra?.urgente ? '⚠️ ' : ''}${m.de}: ${m.asunto}` + (extra?.resumen ? `\n${extra.resumen}` : '');
-    entregarAviso({ tipo: 'correo', persistente: !!extra?.urgente, texto });
+    entregarAviso({ tipo: 'correo', persistente: !!extra?.urgente, urgente: !!extra?.urgente, texto });
   }
 }
 
@@ -1216,6 +1567,103 @@ async function capturasDePrueba(dir) {
   const guardar = async (win, nombre) => fs.writeFileSync(path.join(dir, nombre), (await win.webContents.capturePage()).toPNG());
   const log = [];
   await esperar(3000);
+  if (process.env.ASISTENTE_PRUEBA_12) {
+    const [id, v] = ventanaPrincipal();
+    const anotar = (k, val) => log.push(k + ' = ' + (typeof val === 'string' ? val : JSON.stringify(val)));
+    // 1) Colores de avisos en el globo
+    for (const [tipo, texto] of [['recordatorio', '⏰ Llamar al doctor'], ['correo', '📧 Michelle: Junta del jueves'], ['bienestar', '💧 ¿Un vaso de agua?'], ['calendario', '📅 Reunión en 10 min']]) {
+      v.webContents.send('aviso', { tipo, texto, persistente: false, personajeId: id });
+      await esperar(1200);
+      await guardar(v, 'c-' + tipo + '.png');
+      await v.webContents.executeJavaScript('document.querySelector("#globo").hidden = true');
+    }
+    // 2) Avisos de colores dentro del chat
+    v.webContents.send('abrir-chat');
+    await esperar(1500);
+    for (const [tipo, texto] of [['recordatorio', '⏰ Sacar la ropa'], ['pomodoro', '🍅 ¡Buen trabajo!'], ['clima', '🌧️ Lloverá a las 17:00'], ['habito', '💧 ¡Meta de hoy cumplida!'], ['escena', '💼 Escena Modo trabajo activada']]) {
+      v.webContents.send('aviso', { tipo, texto, persistente: false, personajeId: id });
+      await esperar(500);
+    }
+    await esperar(800);
+    await guardar(v, 'c-chat.png');
+    v.webContents.executeJavaScript('document.querySelector("#btn-cerrar").click()');
+    await esperar(800);
+    // 3) Diagnóstico
+    registro.anotar('aviso', 'prueba', 'Aviso de prueba con sk-ant-abcdefghijklmnop12345');
+    anotar('diagnostico entradas', registro.listar().length);
+    anotar('registro existe', fs.existsSync(registro.ruta()));
+    anotar('clave oculta', !registro.listar()[0].texto.includes('abcdefghijklmnop12345'));
+    // 4) Hábitos (se crea uno de prueba y se borra al final)
+    habitos.guardarHabito({ nombre: 'Prueba automática', emoji: '🧪', meta: 1 });
+    const hid = config().habitos.find(h => h.nombre === 'Prueba automática').id;
+    const rh = habitos.sumar(hid, 1); celebrarHabito(rh);
+    anotar('habito', { cumplioHoy: rh.cumplioHoy, racha: rh.habito.racha });
+    await esperar(1500);
+    await guardar(v, 'c-habito.png');
+    // 5) Modo enfoque con una ventana simulada
+    enfoque.alPomodoro({ fase: 'trabajo' });
+    enfoque.alVentana({ titulo: 'Gatitos - YouTube - Google Chrome', programa: 'chrome' });
+    await esperar(1500);
+    await guardar(v, 'c-enfoque.png');
+    enfoque.alPomodoro(null);
+    // 6) Escena (Modo descanso: no abre apps)
+    anotar('escena', (await activarEscena('descanso')).split('\n')[0]);
+    anotar('escena inexistente', (await activarEscena('volar')).slice(0, 40));
+    // 7) Buscar en conversaciones
+    anotar('buscar conversaciones', datos.buscarEnConversaciones('hola').length + ' resultados');
+    // 8) Subirse a una ventana de prueba y seguirla
+    pruebaVentanaPropia = true;
+    const tamanoAntes = config().tamano;
+    config().tamano = 'mediano'; aplicarTamano();
+    const area = screen.getPrimaryDisplay().workArea;
+    const w = new BrowserWindow({ width: 900, height: 300, x: area.x + 200, y: area.y + area.height - 360, title: 'Ventana de prueba', backgroundColor: '#dfe7ff' });
+    w.loadURL('data:text/html,<h1 style="font-family:sans-serif">Ventana de prueba</h1>');
+    await esperar(1500);
+    app.focus({ steal: true }); w.setAlwaysOnTop(true); w.focus(); w.setAlwaysOnTop(false);
+    ayudante.foco('prueba', true);
+    await esperar(2500);
+    const objetivo = ventanaParaSubirse(id);
+    anotar('ventana para subirse', objetivo ? 'sí' : 'no (' + JSON.stringify(ayudante.ventanaActiva()) + ')');
+    if (objetivo) {
+      const b = v.getBounds();
+      asiento = { id, hwnd: objetivo.hwnd, rect: objetivo.rect, offset: 300 };
+      colocarSobre(id, objetivo.rect);
+      ayudante.seguir(objetivo.hwnd);
+      await esperar(800);
+      const pies = () => { const vb = v.getBounds(); return vb.y + vb.height; };
+      anotar('pies sobre la ventana', { pies: pies(), bordeVentana: w.getBounds().y });
+      await guardar(v, 'c-sobre-ventana.png');
+      w.setPosition(area.x + 120, area.y + area.height - 330);
+      await esperar(1200);
+      anotar('la siguió al moverla', { pies: pies(), bordeVentana: w.getBounds().y, x: v.getBounds().x });
+      w.close();
+      await esperar(1500);
+      anotar('al cerrarla bajó', { pies: pies(), suelo: area.y + area.height, sentada: !!asiento });
+      void b;
+    }
+    ayudante.foco('prueba', false);
+    pruebaVentanaPropia = false;
+    config().tamano = tamanoAntes; aplicarTamano(); datos.guardar(true);
+    anotar('monitores', screen.getAllDisplays().length);
+    // 9) Explicar selección (usa la IA elegida)
+    textoExplicacion = 'The quick brown fox jumps over the lazy dog.';
+    abrirVentanaExplicacion();
+    await esperar(9000);
+    if (ventanaExplicacion) await guardar(ventanaExplicacion, 'c-explicacion.png');
+    ventanaExplicacion?.close();
+    // 10) Pantallas de Ajustes nuevas
+    abrirAjustes('habitos');
+    await esperar(2500);
+    for (const s of ['habitos', 'celular', 'enfoque', 'diagnostico', 'memoria', 'avisos']) {
+      ventanaAjustes.webContents.send('ir-a', s);
+      await esperar(900);
+      await guardar(ventanaAjustes, 'a-' + s + '.png');
+    }
+    habitos.borrar(hid);
+    fs.writeFileSync(path.join(dir, 'registro.txt'), log.join('\n'));
+    app.quit();
+    return;
+  }
   if (process.env.ASISTENTE_PRUEBA_PLATICA) {
     // Igual que el botón de Ajustes: genera la plática y captura a los dos personajes.
     const r = await platicar();
@@ -1410,8 +1858,10 @@ if (!app.requestSingleInstanceLock()) {
     app.setAppUserModelId('asistente-escritorio');
     registrarProtocolo();
     // Permiso de micrófono solo para nuestras páginas (dictado por voz).
-    session.defaultSession.setPermissionRequestHandler((wc, permiso, cb) => cb(permiso === 'media' && wc.getURL().startsWith('app://')));
-    session.defaultSession.setPermissionCheckHandler((wc, permiso) => permiso === 'media' && !!wc?.getURL().startsWith('app://'));
+    // Y copiar al portapapeles desde la ventana de explicación.
+    const PERMITIDOS = ['media', 'clipboard-sanitized-write'];
+    session.defaultSession.setPermissionRequestHandler((wc, permiso, cb) => cb(PERMITIDOS.includes(permiso) && wc.getURL().startsWith('app://')));
+    session.defaultSession.setPermissionCheckHandler((wc, permiso) => PERMITIDOS.includes(permiso) && !!wc?.getURL().startsWith('app://'));
 
     // Si estaba activado el inicio con Windows, se actualiza para que apunte
     // a este ejecutable (útil al pasar de la versión de desarrollo a la instalada).
@@ -1428,7 +1878,7 @@ if (!app.requestSingleInstanceLock()) {
 
     avisos.iniciar({
       entregar: entregarAviso,
-      pomodoro: (estado) => { for (const v of ventanas.values()) v.webContents.send('pomodoro', estado); construirMenuBandeja(); },
+      pomodoro: (estado) => { for (const v of ventanas.values()) v.webContents.send('pomodoro', estado); enfoque.alPomodoro(estado); construirMenuBandeja(); },
       dormir: (d) => { for (const v of ventanas.values()) v.webContents.send('dormir', d); },
       descanso: aplicarDescansoProgramado,
       platicar,
@@ -1444,6 +1894,10 @@ if (!app.requestSingleInstanceLock()) {
     };
     ayudante.iniciar(aplicarPantallaCompleta);
     ayudante.alMedidas((m) => { if (ventanaMonitor && !ventanaMonitor.isDestroyed()) ventanaMonitor.webContents.send('medidas', m); });
+    enfoque.iniciar({ entregar: entregarAviso });
+    ayudante.alVentana((va) => enfoque.alVentana(va));
+    actualizarVigiaVentanas();
+    registro.info('arranque', `Asistente ${app.getVersion()} iniciado.`);
     if (config().monitor.visible) crearMonitor();
     clima.iniciar({ entregar: entregarAviso });
     actualizador.iniciar({

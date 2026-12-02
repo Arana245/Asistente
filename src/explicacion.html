@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self'">
+  <title>Explicar selección</title>
+  <link rel="stylesheet" href="explicacion.css">
+</head>
+<body>
+  <div id="panel">
+    <header>
+      <div id="modos" role="tablist">
+        <button data-modo="explicar" class="activo">Explicar</button>
+        <button data-modo="traducir">Traducir</button>
+        <button data-modo="resumir">Resumir</button>
+        <button data-modo="corregir">Corregir</button>
+      </div>
+      <button id="cerrar" title="Cerrar (Esc)">✕</button>
+    </header>
+    <div id="original"></div>
+    <div id="respuesta" aria-live="polite"></div>
+    <footer><button id="copiar" hidden>Copiar respuesta</button><span id="estado"></span></footer>
+  </div>
+  <script src="explicacion.js"></script>
+</body>
+</html>

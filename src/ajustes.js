@@ -15,6 +15,7 @@ function irA(destino) {
   document.querySelectorAll('nav button').forEach(b => b.classList.toggle('activo', b.dataset.seccion === seccion));
   document.querySelectorAll('.seccion').forEach(s => s.classList.toggle('activa', s.id === seccion));
   if (accion === 'agregar') agregar();
+  if (seccion === 'diagnostico') cargarDiagnostico();
 }
 document.querySelectorAll('nav button').forEach(b => b.addEventListener('click', () => irA(b.dataset.seccion)));
 api.alIrA(irA);
@@ -38,6 +39,11 @@ function aplicar(e) {
   pintarRutina();
   pintarEstadisticas();
   pintarActualizaciones();
+  pintarCelular();
+  pintarEnfoque();
+  pintarEscenas();
+  pintarHabitos();
+  pintarConversaciones();
   // Inteligencia
   document.querySelectorAll('input[name=proveedor]').forEach(r => { r.checked = r.value === e.proveedor; });
   mostrarProveedor();
@@ -82,6 +88,8 @@ function aplicar(e) {
   $('#inicio-windows').checked = e.iniciarConWindows;
   $('#pantalla-completa').checked = e.pantallaCompleta?.ocultar !== false;
   $('#monitor-visible').checked = !!e.monitorVisible;
+  $('#subirse-ventanas').checked = e.subirseVentanas !== false;
+  $('#cambiar-monitor').checked = e.cambiarMonitor !== false;
   if (!document.querySelector('#general').contains(document.activeElement)) {
     const h = e.horarioDescanso || {};
     $('#horario-activo').checked = !!h.activo;
@@ -367,6 +375,8 @@ $('#siempre-encima').addEventListener('change', (e) => api.guardarAjustes({ siem
 $('#saludos').addEventListener('change', (e) => api.guardarAjustes({ saludosAleatorios: e.target.checked }));
 $('#inicio-windows').addEventListener('change', (e) => api.guardarAjustes({ iniciarConWindows: e.target.checked }));
 $('#monitor-visible').addEventListener('change', (e) => api.monitorMostrar(e.target.checked));
+$('#subirse-ventanas').addEventListener('change', (e) => api.guardarAjustes({ subirseVentanas: e.target.checked }));
+$('#cambiar-monitor').addEventListener('change', (e) => api.guardarAjustes({ cambiarMonitor: e.target.checked }));
 $('#pantalla-completa').addEventListener('change', (e) => api.guardarAjustes({ pantallaCompleta: { ocultar: e.target.checked } }));
 
 // ---------- Rutina y clima ----------
@@ -524,7 +534,7 @@ function pintarAvisos() {
   const lista = estado.historialAvisos || [];
   if (!lista.length) { ul.innerHTML = '<li class="vacia">Todavía no hay avisos guardados.</li>'; return; }
   for (const n of lista) {
-    const li = document.createElement('li'); li.className = n.leido ? 'aviso-leido' : 'aviso-nuevo';
+    const li = document.createElement('li'); li.className = n.leido ? 'aviso-leido' : 'aviso-nuevo'; li.dataset.tipo = n.tipo || '';
     const texto = document.createElement('span'); texto.className = 'texto'; texto.textContent = n.texto;
     const meta = document.createElement('small'); meta.textContent = fecha(n.fecha) + (n.pospuestaHasta ? ' · pospuesto' : '');
     const leer = document.createElement('button'); leer.textContent = n.leido ? 'Marcar nuevo' : 'Marcar leído'; leer.onclick = () => api.avisoMarcar({ id: n.id, leido: !n.leido });
@@ -633,3 +643,231 @@ $('#form-outlook').addEventListener('submit', async (e) => {
 });
 $('#cancelar-outlook').addEventListener('click', () => api.correoCancelarOutlook());
 api.alCorreoError((m) => resultado('#resultado-outlook', '✗ ' + m, 'mal'));
+
+// ---------- Diagnóstico ----------
+
+let textoDiagnostico = '';
+async function cargarDiagnostico() {
+  const d = await api.diagnosticoListar();
+  $('#diag-info').textContent = d.info;
+  const ul = $('#lista-diag');
+  ul.innerHTML = '';
+  if (!d.entradas.length) ul.innerHTML = '<li class="vacia">Sin errores registrados. 🎉</li>';
+  const lineas = [];
+  for (const e of d.entradas) {
+    const li = document.createElement('li');
+    li.className = 'diag-' + e.nivel;
+    const meta = document.createElement('small');
+    meta.textContent = `${new Date(e.fecha).toLocaleString('es-MX')} · ${e.nivel} · ${e.origen}`;
+    const texto = document.createElement('span');
+    texto.className = 'texto';
+    texto.textContent = e.texto;
+    li.append(meta, texto);
+    ul.appendChild(li);
+    lineas.push(`${new Date(e.fecha).toISOString()} [${e.nivel}] (${e.origen}) ${e.texto}`);
+  }
+  textoDiagnostico = d.info + '\n\n' + (lineas.join('\n') || 'Sin errores registrados.');
+}
+$('#diag-actualizar').addEventListener('click', cargarDiagnostico);
+$('#diag-copiar').addEventListener('click', async () => {
+  await cargarDiagnostico();
+  try { await navigator.clipboard.writeText(textoDiagnostico); resultado('#resultado-diag', '✓ Copiado', 'ok'); }
+  catch { resultado('#resultado-diag', 'No se pudo copiar.', 'mal'); }
+});
+$('#diag-abrir').addEventListener('click', () => api.diagnosticoAbrir());
+$('#diag-limpiar').addEventListener('click', async () => { if (confirm('¿Borrar el registro de errores?')) { await api.diagnosticoLimpiar(); cargarDiagnostico(); } });
+
+// ---------- Avisos al celular ----------
+
+function servicioCelular() { return document.querySelector('input[name=cel-servicio]:checked')?.value || 'ntfy'; }
+function mostrarServicioCelular() {
+  $('#cel-ntfy').hidden = servicioCelular() !== 'ntfy';
+  $('#cel-telegram').hidden = servicioCelular() !== 'telegram';
+}
+document.querySelectorAll('input[name=cel-servicio]').forEach(r => r.addEventListener('change', mostrarServicioCelular));
+function pintarCelular() {
+  const c = estado.celular;
+  if (!c || document.querySelector('#celular').contains(document.activeElement)) return;
+  $('#cel-activo').checked = c.activo;
+  document.querySelectorAll('input[name=cel-servicio]').forEach(r => { r.checked = r.value === c.servicio; });
+  $('#cel-tema').value = c.tema;
+  $('#cel-ausente').value = String(c.ausenteMinutos);
+  for (const t of ['recordatorio', 'calendario', 'correo', 'pomodoro']) $('#cel-' + t).checked = !!c.tipos[t];
+  $('#cel-estado-token').textContent = c.tieneToken ? '✓ Hay un token guardado. Escribe otro solo si quieres cambiarlo.' : 'Todavía no hay token guardado.';
+  $('#cel-chat').textContent = c.telegramChatId ? '✓ Chat detectado' : '';
+  mostrarServicioCelular();
+}
+async function guardarCelular() {
+  const r = await api.celularGuardar({
+    activo: $('#cel-activo').checked, servicio: servicioCelular(), tema: $('#cel-tema').value,
+    ausenteMinutos: Number($('#cel-ausente').value), telegramToken: $('#cel-token').value,
+    tipos: Object.fromEntries(['recordatorio', 'calendario', 'correo', 'pomodoro'].map(t => [t, $('#cel-' + t).checked])),
+  });
+  $('#cel-token').value = '';
+  document.activeElement?.blur();
+  return r;
+}
+$('#cel-guardar').addEventListener('click', async () => {
+  const r = await guardarCelular();
+  resultado('#resultado-cel', r.ok ? '✓ Guardado' : '✗ ' + r.error, r.ok ? 'ok' : 'mal');
+});
+$('#cel-probar').addEventListener('click', async () => {
+  const g = await guardarCelular();
+  if (!g.ok) { resultado('#resultado-cel', '✗ ' + g.error, 'mal'); return; }
+  resultado('#resultado-cel', 'Enviando…', '');
+  const r = await api.celularProbar();
+  resultado('#resultado-cel', r.ok ? '✓ Enviado. Revisa tu teléfono.' : '✗ ' + r.error, r.ok ? 'ok' : 'mal');
+});
+$('#cel-detectar').addEventListener('click', async () => {
+  const g = await guardarCelular();
+  if (!g.ok) { $('#cel-chat').textContent = '✗ ' + g.error; return; }
+  $('#cel-chat').textContent = 'Buscando…';
+  const r = await api.celularDetectarChat();
+  $('#cel-chat').textContent = r.ok ? `✓ Chat de ${r.nombre}` : '✗ ' + r.error;
+});
+
+// ---------- Enfoque ----------
+
+function pintarEnfoque() {
+  const f = estado.enfoque;
+  if (!f || document.querySelector('#enfoque .tarjeta').contains(document.activeElement)) return;
+  $('#enf-activo').checked = f.activo;
+  $('#enf-lista').value = (f.lista || []).join('\n');
+}
+$('#enf-guardar').addEventListener('click', async () => {
+  await api.enfoqueGuardar({ activo: $('#enf-activo').checked, lista: $('#enf-lista').value.split(/\r?\n/) });
+  document.activeElement?.blur();
+  resultado('#resultado-enf', '✓ Guardado', 'ok');
+});
+
+// ---------- Escenas ----------
+
+let escenasEditadas = null; // copia local mientras se editan
+let escenasSucias = false;  // hay cambios sin guardar
+function pintarEscenas() {
+  if (escenasEditadas && escenasSucias) return; // no pisar cambios sin guardar
+  escenasEditadas = structuredClone(estado.escenas || []);
+  dibujarEscenas();
+}
+function dibujarEscenas() {
+  const cont = $('#lista-escenas');
+  cont.innerHTML = '';
+  escenasEditadas.forEach((e, i) => {
+    const t = document.createElement('div');
+    t.className = 'tarjeta escena';
+    t.innerHTML = `
+      <div class="fila-agregar"><input data-c="emoji" maxlength="4" class="corto"><input data-c="nombre" maxlength="40" placeholder="Nombre"><button data-probar>Activar</button><button data-quitar class="peligro">Quitar</button></div>
+      <label>Aplicaciones que abre (una por línea, como aparecen en el menú Inicio)<textarea data-c="apps" rows="2" placeholder="Spotify&#10;Word"></textarea></label>
+      <label>Sitios que abre (uno por línea)<textarea data-c="sitios" rows="2" placeholder="calendar.google.com"></textarea></label>
+      <label class="casilla"><input type="checkbox" data-c="pomodoro"> Iniciar un Pomodoro</label>
+      <label class="casilla"><input type="checkbox" data-c="detenerPomodoro"> Detener el Pomodoro</label>
+      <label class="casilla"><input type="checkbox" data-c="reanudarAvisos"> Reanudar los avisos pausados</label>
+      <div class="fila-bienestar"><span>Pausar avisos no urgentes durante</span><input type="number" data-c="silenciarMinutos" min="0" max="480" class="corto"> min (0 = no)</div>`;
+    for (const el of t.querySelectorAll('[data-c]')) {
+      const c = el.dataset.c, v = e[c];
+      if (el.type === 'checkbox') el.checked = !!v;
+      else el.value = Array.isArray(v) ? v.join('\n') : (v ?? '');
+      el.addEventListener('input', () => {
+        escenasSucias = true;
+        e[c] = el.type === 'checkbox' ? el.checked : el.type === 'number' ? Number(el.value) : (c === 'apps' || c === 'sitios') ? el.value.split(/\r?\n/) : el.value;
+      });
+      if (el.type === 'checkbox') el.addEventListener('change', () => { e[c] = el.checked; escenasSucias = true; });
+    }
+    t.querySelector('[data-quitar]').onclick = () => { escenasEditadas.splice(i, 1); escenasSucias = true; dibujarEscenas(); };
+    t.querySelector('[data-probar]').onclick = async () => {
+      await guardarEscenas();
+      const r = await api.escenaActivar(e.nombre);
+      resultado('#resultado-escenas', r.texto.split('\n')[0], 'ok');
+    };
+    cont.appendChild(t);
+  });
+  if (!escenasEditadas.length) cont.innerHTML = '<p class="ayuda">No hay escenas. Crea una con “+ Nueva escena”.</p>';
+}
+async function guardarEscenas() {
+  const r = await api.escenasGuardar(escenasEditadas);
+  document.activeElement?.blur();
+  escenasSucias = false;
+  escenasEditadas = null;
+  if (!r.ok) return r;
+  return r;
+}
+$('#escena-nueva').addEventListener('click', () => {
+  escenasEditadas ||= structuredClone(estado.escenas || []);
+  escenasSucias = true;
+  escenasEditadas.push({ nombre: 'Nueva escena', emoji: '✨', apps: [], sitios: [], pomodoro: false, detenerPomodoro: false, silenciarMinutos: 0, reanudarAvisos: false });
+  dibujarEscenas();
+});
+$('#escenas-guardar').addEventListener('click', async () => {
+  const r = await guardarEscenas();
+  resultado('#resultado-escenas', r.ok ? '✓ Escenas guardadas' : '✗ ' + r.error, r.ok ? 'ok' : 'mal');
+});
+
+// ---------- Hábitos ----------
+
+function pintarHabitos() {
+  const ul = $('#lista-habitos');
+  ul.innerHTML = '';
+  const lista = estado.habitos || [];
+  if (!lista.length) { ul.innerHTML = '<li class="vacia">Todavía no hay hábitos. Agrega el primero abajo (por ejemplo 💧 Tomar agua, meta 8 vasos).</li>'; return; }
+  for (const h of lista) {
+    const li = document.createElement('li');
+    const cumplido = h.hoy >= h.meta;
+    li.className = cumplido ? 'cumplido' : '';
+    li.innerHTML = '<span class="emoji"></span><span class="texto"><strong></strong><span class="barra-habito"><span></span></span><small></small></span><button data-menos title="Restar">−</button><button data-mas class="primario" title="Sumar">+1</button><button data-quitar class="peligro" title="Quitar">✕</button>';
+    li.querySelector('.emoji').textContent = h.emoji;
+    li.querySelector('strong').textContent = h.nombre;
+    li.querySelector('.barra-habito span').style.width = Math.min(100, Math.round(h.hoy / h.meta * 100)) + '%';
+    li.querySelector('small').textContent = `Hoy ${h.hoy}/${h.meta}${h.unidad ? ' ' + h.unidad : ''}${cumplido ? ' ✅' : ''} · 🔥 racha ${h.racha} día${h.racha === 1 ? '' : 's'} · mejor ${h.mejor}`;
+    li.querySelector('[data-mas]').onclick = () => api.habitoSumar({ id: h.id, cantidad: 1 });
+    li.querySelector('[data-menos]').onclick = () => api.habitoSumar({ id: h.id, cantidad: -1 });
+    li.querySelector('[data-quitar]').onclick = () => { if (confirm(`¿Quitar el hábito "${h.nombre}" y su historial?`)) api.habitoBorrar(h.id); };
+    ul.appendChild(li);
+  }
+}
+$('#form-habito').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const r = await api.habitoGuardar({ nombre: $('#habito-nombre').value, emoji: $('#habito-emoji').value, meta: $('#habito-meta').value, unidad: $('#habito-unidad').value });
+  if (!r.ok) { alert(r.error); return; }
+  for (const id of ['#habito-nombre', '#habito-emoji', '#habito-unidad']) $(id).value = '';
+  $('#habito-meta').value = 1;
+});
+
+// ---------- Conversaciones: buscar y exportar ----------
+
+function pintarConversaciones() {
+  const sel = $('#exportar-personaje');
+  if (document.activeElement === sel) return;
+  const previo = sel.value;
+  sel.innerHTML = (estado.conversaciones || []).map(c => `<option value="${escapar(c.id)}">${escapar(c.nombre)}</option>`).join('') || '<option value="">Sin conversaciones</option>';
+  if ([...sel.options].some(o => o.value === previo)) sel.value = previo;
+  $('#exportar-conv').disabled = !(estado.conversaciones || []).length;
+}
+$('#form-buscar-conv').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const q = $('#buscar-conv').value.trim();
+  const ul = $('#resultados-conv');
+  ul.innerHTML = '';
+  if (q.length < 2) return;
+  const r = await api.conversacionesBuscar(q);
+  if (!r.length) { ul.innerHTML = '<li class="vacia">No encontré nada con ese texto.</li>'; return; }
+  for (const x of r) {
+    const li = document.createElement('li');
+    li.innerHTML = '<span class="texto"><small></small><span class="frag"></span></span>';
+    li.querySelector('small').textContent = `${x.personaje} · ${x.rol === 'user' ? 'tú' : x.personaje}`;
+    // Resalta la coincidencia sin usar HTML del contenido.
+    const frag = li.querySelector('.frag');
+    const i = x.fragmento.toLowerCase().indexOf(q.toLowerCase());
+    if (i >= 0) {
+      const m = document.createElement('mark'); m.textContent = x.fragmento.slice(i, i + q.length);
+      frag.append(x.fragmento.slice(0, i), m, x.fragmento.slice(i + q.length));
+    } else frag.textContent = x.fragmento;
+    ul.appendChild(li);
+  }
+});
+$('#exportar-conv').addEventListener('click', async () => {
+  const id = $('#exportar-personaje').value;
+  if (!id) return;
+  const r = await api.conversacionExportar(id);
+  if (r.cancelado) return;
+  resultado('#resultado-conv', r.ok ? '✓ Guardada en ' + r.ruta : '✗ ' + r.error, r.ok ? 'ok' : 'mal');
+});

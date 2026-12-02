@@ -303,6 +303,19 @@ async function caminar() {
   const lim = await api.obtenerLimites();
   if (!lim || !libre()) { programarAccion(); return; }
   const { ventana: v, area } = lim;
+  // Sobre una ventana: camina por su borde o, a veces, se baja.
+  if (sentada) {
+    if (Math.random() < 0.25) { await api.bajarDeVentana(); programarAccion(); return; }
+    if (sentada.maxX - sentada.minX > 40) {
+      await caminarA(sentada.minX + Math.random() * (sentada.maxX - sentada.minX), 45 + Math.random() * 20);
+      return;
+    }
+    programarAccion(); return;
+  }
+  // A veces se sube a la ventana activa o cruza a otro monitor.
+  const r = Math.random();
+  if (estado?.subirseVentanas && r < 0.2 && await subirseAVentana()) { programarAccion(); return; }
+  if (estado?.cambiarMonitor && r > 0.8 && (lim.pantallas || []).length > 1 && await cruzarMonitor(lim)) { programarAccion(); return; }
   const minX = area.x - 10, maxX = area.x + area.width - v.width + 10;
   let objetivo;
   do { objetivo = minX + Math.random() * (maxX - minX); }
@@ -385,9 +398,16 @@ actualizarPose();
 
 // ---------- Avisos, pláticas y Pomodoro ----------
 
+// Aviso dentro del chat, con el color de su tipo.
+function mensajeDeAviso(texto, tipo) {
+  const div = agregarMensaje('asistente aviso', markdown(texto));
+  if (tipo) div.dataset.tipo = tipo;
+  return div;
+}
+
 api.alAviso(async (aviso) => {
   despertar(false);
-  if (aviso.persistente && chat.hidden && !arrastre) {
+  if (aviso.persistente && chat.hidden && !arrastre && !sentada) {
     // Camina un poco hacia el centro de la pantalla para llamar la atención.
     const lim = await api.obtenerLimites();
     if (lim && !lim.chatAbierto) {
@@ -400,13 +420,13 @@ api.alAviso(async (aviso) => {
   if (aviso.celebrar) celebrar();
   else { saltito(); ponerExpresion('saludo'); volverANormalLuego(6000); }
   if (!chat.hidden) {
-    const div = agregarMensaje('asistente', markdown(aviso.texto));
+    const div = mensajeDeAviso(aviso.texto, aviso.tipo);
     if (aviso.accion?.tipo === 'juegos') {
       const b = document.createElement('button'); b.className = 'boton-en-mensaje'; b.textContent = aviso.accion.texto;
       b.onclick = () => juegos.menu();
       div.appendChild(b);
     }
-  } else mostrarGlobo(aviso.texto, aviso.persistente ? 0 : 9000, aviso.persistente, aviso.accion);
+  } else mostrarGlobo(aviso.texto, aviso.persistente ? 0 : 9000, aviso.persistente, aviso.accion, aviso.tipo);
 });
 
 // ---------- Reacciones ----------
@@ -439,7 +459,54 @@ api.alReaccion(({ tipo, texto }) => {
   if (tipo === 'celebrar') celebrar(texto);
   else if (tipo === 'saludar') { despertar(false); saltito(); ponerExpresion('saludo'); volverANormalLuego(4000); }
   else if (tipo === 'capturar-zona') capturarZona();
+  else if (tipo === 'aterrizar') { detener(); reiniciarClase(figura, 'saltando', 560); }
 });
+
+// ---------- Subirse a las ventanas ----------
+// Camina hasta debajo de la ventana activa, salta y se sube a su borde.
+// Mientras está arriba, camina solo dentro del ancho de esa ventana.
+
+let sentada = null; // { minX, maxX } mientras está sobre una ventana
+api.alSentada((d) => { sentada = d?.activo ? { minX: d.minX, maxX: d.maxX } : null; });
+
+async function subirseAVentana() {
+  const destino = await api.subirAVentana();
+  if (!destino || !libre()) return false;
+  await caminarA(destino.x, 90);
+  if (!libre() && modo !== 'quieto') return true;
+  reiniciarClase(figura, 'saltando', 560);
+  await new Promise(r => setTimeout(r, 180));
+  const ok = await api.subirConfirmar(destino.hwnd);
+  if (ok) { ponerExpresion('alegria'); volverANormalLuego(3000); }
+  return true;
+}
+
+// ---------- Cambiar de monitor ----------
+// Busca un monitor pegado a la izquierda o a la derecha del actual.
+function monitorVecino(lim) {
+  const a = lim.area;
+  const vecinos = (lim.pantallas || []).filter(p => p.id !== lim.pantallaId).map(p => {
+    if (Math.abs(p.area.x + p.area.width - a.x) < 60) return { ...p, lado: 'izquierda' };
+    if (Math.abs(a.x + a.width - p.area.x) < 60) return { ...p, lado: 'derecha' };
+    return null;
+  }).filter(Boolean);
+  return vecinos.length ? vecinos[Math.floor(Math.random() * vecinos.length)] : null;
+}
+
+async function cruzarMonitor(lim) {
+  const vecino = monitorVecino(lim);
+  if (!vecino) return false;
+  const { ventana: v, area } = lim;
+  const borde = vecino.lado === 'izquierda' ? area.x - 10 : area.x + area.width - v.width + 10;
+  await caminarA(borde, 85);
+  if (modo !== 'quieto' || !chat.hidden || arrastre) return true;
+  const nuevo = await api.cambiarPantalla({ id: vecino.id, lado: vecino.lado });
+  if (!nuevo) return true;
+  // Ya en el otro monitor: camina un poco hacia adentro.
+  const adentro = vecino.lado === 'izquierda' ? nuevo.ventana.x - 120 - Math.random() * 300 : nuevo.ventana.x + 120 + Math.random() * 300;
+  await caminarA(Math.max(nuevo.area.x - 10, Math.min(nuevo.area.x + nuevo.area.width - nuevo.ventana.width + 10, adentro)), 85);
+  return true;
+}
 
 // Camina hacia otro personaje para platicar.
 api.alCaminarA(({ x, velocidad }) => {
@@ -550,14 +617,16 @@ window.addEventListener('contextmenu', (e) => {
 // ms = 0 y persistente: se queda hasta que el usuario pulse "Entendido".
 // accion (opcional): botón extra, p. ej. { texto: '🎲 Jugar algo', tipo: 'juegos' }.
 const colaAvisos = []; // avisos importantes que esperan a que se cierre el actual
-function mostrarGlobo(texto, ms = 6000, persistente = false, accion = null) {
+// tipo (opcional): tipo de aviso; colorea el globo (recordatorio, correo…).
+function mostrarGlobo(texto, ms = 6000, persistente = false, accion = null, tipo = '') {
   if (!chat.hidden) return;
   if (modo === 'durmiendo' && !persistente) return;
   if (globo.classList.contains('persistente') && !globo.hidden) {
     if (!persistente) return; // no tapar un aviso
-    colaAvisos.push([texto, ms, persistente, accion]); // se muestra al pulsar "Entendido"
+    colaAvisos.push([texto, ms, persistente, accion, tipo]); // se muestra al pulsar "Entendido"
     return;
   }
+  globo.dataset.tipo = tipo || '';
   globoTexto.textContent = texto;
   globo.classList.toggle('persistente', persistente);
   globo.classList.toggle('largo', texto.length > 140);
@@ -612,7 +681,7 @@ async function abrirChat() {
   voltearHacia(1);
   if (!historialCargado) await cargarHistorial();
   // Avisos que esperaban turno: se pasan al chat.
-  while (colaAvisos.length) agregarMensaje('asistente', markdown(colaAvisos.shift()[0]));
+  while (colaAvisos.length) { const a = colaAvisos.shift(); mensajeDeAviso(a[0], a[4]); }
   if (!mensajes.children.length) mostrarVacio();
   mensajes.scrollTop = mensajes.scrollHeight;
   api.enfocar();
@@ -904,6 +973,8 @@ const NOMBRES_HERRAMIENTAS = {
   controlar_multimedia: '🎵 Controlando la música…', abrir_carpeta: '📁 Abriendo carpeta…', buscar_archivos: '🔎 Buscando archivos…',
   abrir_archivo: '📄 Abriendo archivo…', ordenar_descargas: '🗂️ Preparando el orden de Descargas…', deshacer_ordenar_descargas: '🗂️ Deshaciendo el orden…',
   ver_estadisticas: '📊 Revisando tus estadísticas…', estado_de_la_pc: '📈 Midiendo tu PC…',
+  crear_borrador_correo: '✍️ Escribiendo el borrador en Gmail…', activar_escena: '🎬 Preparando la escena…',
+  registrar_habito: '✅ Anotando tu hábito…', ver_habitos: '🔥 Revisando tus hábitos…',
 };
 
 let burbujaActual = null;

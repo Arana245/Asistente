@@ -15,12 +15,16 @@
     <button data-seccion="notas">Notas y recordatorios</button>
     <button data-seccion="rutina">Rutina y clima</button>
     <button data-seccion="estadisticas">Estadísticas</button>
+    <button data-seccion="habitos">Hábitos</button>
     <button data-seccion="correo">Correo</button>
     <button data-seccion="calendario">Calendario</button>
     <button data-seccion="avisos">Centro de avisos</button>
+    <button data-seccion="celular">Avisos al celular</button>
     <button data-seccion="bienestar">Bienestar y Pomodoro</button>
+    <button data-seccion="enfoque">Enfoque y escenas</button>
     <button data-seccion="voz">Voz</button>
     <button data-seccion="general">General</button>
+    <button data-seccion="diagnostico">Diagnóstico</button>
   </nav>
 
   <main>
@@ -171,7 +175,17 @@
       <div class="tarjeta">
         <strong>Conversaciones</strong>
         <p class="ayuda">Cada personaje guarda su conversación para continuarla al reabrir la app.</p>
-        <div><button id="borrar-conversaciones" class="peligro">Borrar todas las conversaciones</button></div>
+        <form id="form-buscar-conv" class="fila-agregar">
+          <input id="buscar-conv" placeholder="Buscar en las conversaciones, ej.: receta, viaje, factura" autocomplete="off">
+          <button class="primario">Buscar</button>
+        </form>
+        <ul id="resultados-conv" class="lista"></ul>
+        <div class="botones">
+          <select id="exportar-personaje"></select>
+          <button id="exportar-conv">Exportar conversación…</button>
+          <button id="borrar-conversaciones" class="peligro">Borrar todas las conversaciones</button>
+          <span id="resultado-conv" class="resultado"></span>
+        </div>
       </div>
     </section>
 
@@ -250,7 +264,8 @@
     <!-- Correo -->
     <section id="correo" class="seccion">
       <h2>Correo</h2>
-      <p class="ayuda">El asistente te avisa cuando llega un correo nuevo, y en el chat puedes preguntarle <i>“¿tengo correos nuevos?”</i>. Solo lee: nunca envía, borra ni marca correos como leídos.</p>
+      <p class="ayuda">El asistente te avisa cuando llega un correo nuevo, y en el chat puedes preguntarle <i>“¿tengo correos nuevos?”</i>. Nunca envía, borra ni marca correos como leídos.</p>
+      <p class="ayuda">✍️ <b>Borradores (Gmail):</b> pídele <i>“contéstale a Michelle que sí puedo el jueves”</i> y deja el borrador listo en tu carpeta Borradores de Gmail para que lo revises y lo envíes tú. Usa la misma contraseña de aplicación; no necesita otra conexión.</p>
 
       <ul id="lista-cuentas" class="lista"></ul>
 
@@ -375,6 +390,76 @@
       </div>
     </section>
 
+    <!-- Hábitos -->
+    <section id="habitos" class="seccion">
+      <h2>Hábitos</h2>
+      <p class="ayuda">Lleva la cuenta de lo que quieres hacer cada día y mantén tu racha. También puedes decírselo al personaje: <i>“ya tomé un vaso de agua”</i>, <i>“hoy leí 20 minutos”</i>, <i>“¿cómo van mis hábitos?”</i>.</p>
+      <ul id="lista-habitos" class="lista habitos"></ul>
+      <form id="form-habito" class="fila-agregar">
+        <input id="habito-emoji" maxlength="4" placeholder="💧" class="corto">
+        <input id="habito-nombre" maxlength="40" placeholder="Nombre, ej.: Tomar agua" required>
+        <input id="habito-meta" type="number" min="1" max="100" value="1" class="corto" title="Meta por día">
+        <input id="habito-unidad" maxlength="20" placeholder="vasos" class="corto">
+        <button class="primario">Agregar hábito</button>
+      </form>
+    </section>
+
+    <!-- Avisos al celular -->
+    <section id="celular" class="seccion">
+      <h2>Avisos al celular</h2>
+      <p class="ayuda">Si no estás en la PC cuando llega un recordatorio, un evento o un correo urgente, te lo manda al teléfono. Elige un servicio:</p>
+      <div class="tarjeta">
+        <label class="casilla"><input type="checkbox" id="cel-activo"> Mandar avisos a mi celular</label>
+        <div class="opciones-proveedor dos">
+          <label class="opcion"><input type="radio" name="cel-servicio" value="ntfy"><span><strong>ntfy (recomendado)</strong><small>Gratis y sin cuenta. Instala la app <b>ntfy</b> en tu teléfono y suscríbete al tema de abajo.</small></span></label>
+          <label class="opcion"><input type="radio" name="cel-servicio" value="telegram"><span><strong>Telegram</strong><small>Crea un bot con <b>@BotFather</b>, pega aquí su token y mándale un mensaje al bot.</small></span></label>
+        </div>
+        <div id="cel-ntfy">
+          <label>Tema de ntfy (como una contraseña: cualquiera que lo sepa puede leer tus avisos)
+            <input id="cel-tema" maxlength="64" autocomplete="off">
+          </label>
+          <p class="ayuda">En la app ntfy pulsa <b>+</b> y escribe este tema. Servidor: <a href="#" data-url="https://ntfy.sh">ntfy.sh</a>.</p>
+        </div>
+        <div id="cel-telegram">
+          <label>Token del bot<input id="cel-token" type="password" placeholder="123456:ABC…" autocomplete="off"></label>
+          <p class="ayuda" id="cel-estado-token"></p>
+          <div class="botones"><button id="cel-detectar" type="button">Detectar mi chat</button><span id="cel-chat" class="resultado"></span></div>
+          <p class="ayuda">Abre tu bot en Telegram, mándale cualquier mensaje y pulsa “Detectar mi chat”. El token se guarda cifrado con tu cuenta de Windows.</p>
+        </div>
+        <label>Mandar solo si llevo sin usar la PC al menos
+          <select id="cel-ausente">
+            <option value="0">Siempre (aunque esté en la PC)</option>
+            <option value="3">3 minutos</option>
+            <option value="5">5 minutos</option>
+            <option value="15">15 minutos</option>
+          </select>
+        </label>
+        <label class="casilla"><input type="checkbox" id="cel-recordatorio"> Recordatorios</label>
+        <label class="casilla"><input type="checkbox" id="cel-calendario"> Eventos del calendario</label>
+        <label class="casilla"><input type="checkbox" id="cel-correo"> Correos urgentes (requiere “Resumir cada correo con IA”)</label>
+        <label class="casilla"><input type="checkbox" id="cel-pomodoro"> Pomodoro</label>
+        <div class="botones"><button id="cel-guardar" class="primario">Guardar</button><button id="cel-probar">Enviar una prueba</button><span id="resultado-cel" class="resultado"></span></div>
+      </div>
+    </section>
+
+    <!-- Enfoque y escenas -->
+    <section id="enfoque" class="seccion">
+      <h2>Modo enfoque</h2>
+      <p class="ayuda">Durante el tiempo de trabajo de un Pomodoro, si abres algo de esta lista, tu personaje te lo recuerda con cariño (como máximo cada 3 minutos). Solo revisa el título de la ventana activa, en tu PC.</p>
+      <div class="tarjeta">
+        <label class="casilla"><input type="checkbox" id="enf-activo"> Recordarme cuando me distraiga durante un Pomodoro</label>
+        <label>Distracciones (una por línea: parte del título de la ventana o nombre del programa)
+          <textarea id="enf-lista" rows="5"></textarea>
+        </label>
+        <div class="botones"><button id="enf-guardar" class="primario">Guardar</button><span id="resultado-enf" class="resultado"></span></div>
+      </div>
+
+      <h2 class="separado">Escenas</h2>
+      <p class="ayuda">Un solo comando que prepara todo: abre apps y sitios, inicia un Pomodoro y pausa los avisos. Actívalas desde el menú de la bandeja, con Ctrl + Shift + K o diciendo <i>“activa el modo trabajo”</i>.</p>
+      <div id="lista-escenas"></div>
+      <div class="botones"><button id="escena-nueva">+ Nueva escena</button><button id="escenas-guardar" class="primario">Guardar escenas</button><span id="resultado-escenas" class="resultado"></span></div>
+    </section>
+
     <!-- General -->
     <section id="general" class="seccion">
       <h2>General</h2>
@@ -412,6 +497,9 @@
         <label class="casilla"><input type="checkbox" id="saludos"> Mostrar mensajes de vez en cuando</label>
         <label class="casilla"><input type="checkbox" id="inicio-windows"> Abrir al iniciar Windows</label>
         <label class="casilla"><input type="checkbox" id="monitor-visible"> Mostrar el panel de rendimiento (CPU, memoria, disco, red y GPU). Solo mide mientras está visible.</label>
+        <label class="casilla"><input type="checkbox" id="subirse-ventanas"> Dejar que se suban a las ventanas abiertas (caminan por su borde de arriba)</label>
+        <label class="casilla"><input type="checkbox" id="cambiar-monitor"> Dejar que caminen de un monitor a otro (si tienes más de una pantalla)</label>
+        <p class="ayuda">Atajo para explicar o traducir el texto que tengas seleccionado en cualquier programa: <b>Ctrl + Shift + E</b>.</p>
         <label class="casilla"><input type="checkbox" id="pantalla-completa"> Ocultarse cuando juegas, ves un video o presentas en pantalla completa (los avisos se guardan para después)</label>
       </div>
       <h2 class="separado">Actualizaciones</h2>
@@ -434,6 +522,16 @@
         <button id="horario-guardar" class="primario">Guardar horario</button><span id="horario-estado" class="resultado"></span>
       </div>
       <p class="ayuda">Consejos: arrastra al personaje para moverlo, haz clic para abrir el chat y clic derecho para ver el menú. También está en la bandeja del sistema, junto al reloj.</p>
+    </section>
+
+    <!-- Diagnóstico -->
+    <section id="diagnostico" class="seccion">
+      <div class="encabezado">
+        <div><h2>Diagnóstico</h2><p class="ayuda">Los errores y avisos recientes del asistente. Si algo no funciona, cópialos y compártelos para encontrar el problema. Las claves y contraseñas se ocultan automáticamente.</p></div>
+      </div>
+      <pre id="diag-info" class="diag-info"></pre>
+      <div class="botones"><button id="diag-actualizar">Actualizar</button><button id="diag-copiar" class="primario">Copiar todo</button><button id="diag-abrir">Abrir carpeta del registro</button><button id="diag-limpiar" class="peligro">Borrar registro</button><span id="resultado-diag" class="resultado"></span></div>
+      <ul id="lista-diag" class="lista diag"></ul>
     </section>
   </main>
 

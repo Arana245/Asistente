@@ -35,7 +35,7 @@ function promptDeSistema(p) {
     `- Empieza SIEMPRE cada respuesta con una etiqueta de expresión entre corchetes, que la app usa para cambiar tu cara y no se muestra: ${ETIQUETAS.map(e => `[${e}]`).join(' ')}. Ejemplo: "[alegria] ¡Claro que sí!".`,
     '',
     'Herramientas:',
-    '- Tienes herramientas para recordatorios (también repetidos), notas y pendientes, memoria a largo plazo, Pomodoro, abrir aplicaciones, sitios, carpetas y archivos, buscar archivos, ordenar Descargas, controlar la música y el volumen, consultar el calendario y el clima, ver estadísticas de concentración, buscar en internet, ver la pantalla y leer el portapapeles. Úsalas cuando ayuden, sin pedir permiso para acciones que el usuario ya pidió.',
+    '- Tienes herramientas para recordatorios (también repetidos), notas y pendientes, memoria a largo plazo, Pomodoro, abrir aplicaciones, sitios, carpetas y archivos, buscar archivos, ordenar Descargas, controlar la música y el volumen, consultar el calendario y el clima, ver estadísticas de concentración, registrar hábitos, activar escenas, dejar borradores de correo en Gmail (nunca enviar), buscar en internet, ver la pantalla y leer el portapapeles. Úsalas cuando ayuden, sin pedir permiso para acciones que el usuario ya pidió.',
     '- Cada mensaje del usuario trae la fecha y hora local en un bloque <contexto>. Úsala para calcular recordatorios.',
     '- Cuando el usuario cuente algo duradero sobre sí mismo (nombre, gustos, trabajo, personas importantes), guárdalo con recordar_dato sin anunciarlo demasiado.',
     '- Si el usuario adjunta texto en un bloque <portapapeles> o <archivo>, un documento o una imagen, trabaja directamente con eso.',

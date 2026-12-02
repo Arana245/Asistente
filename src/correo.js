@@ -39,8 +39,8 @@ function estadoPublico() {
 
 // Convierte un correo (de cualquier proveedor) a un formato común.
 // remitente: { name, address } (se guarda también la dirección para los filtros).
-const formato = (cuenta, remitente, asunto, fecha, texto) => ({
-  cuenta: cuenta.direccion, tipo: cuenta.tipo,
+const formato = (cuenta, remitente, asunto, fecha, texto, messageId = '') => ({
+  cuenta: cuenta.direccion, tipo: cuenta.tipo, cuentaId: cuenta.id, messageId: String(messageId || ''),
   de: remitente?.name || remitente?.address || 'Remitente desconocido',
   deDireccion: String(remitente?.address || '').toLowerCase(),
   asunto: asunto || '(sin asunto)',
@@ -106,6 +106,19 @@ class ConexionGmail {
     try { await this.cliente?.logout(); } catch { /* nada */ }
   }
 
+  // Guarda un mensaje en la carpeta Borradores de Gmail (nunca lo envía).
+  guardarBorrador(mime) {
+    const tarea = this.cola.then(async () => {
+      if (!this.cliente?.usable) throw new Error('Gmail no está conectado en este momento.');
+      const carpetas = await this.cliente.list();
+      const borradores = carpetas.find(c => c.specialUse === '\\Drafts')?.path || '[Gmail]/Drafts';
+      await this.cliente.append(borradores, mime, ['\\Draft', '\\Seen']);
+      return borradores;
+    });
+    this.cola = tarea.catch(() => {});
+    return tarea;
+  }
+
   async leer(uids) {
     const salida = [];
     if (!uids.length) return salida;
@@ -113,7 +126,7 @@ class ConexionGmail {
       let texto = '';
       try { texto = (await simpleParser(m.source)).text || ''; } catch { /* sin cuerpo legible */ }
       const remitente = m.envelope?.from?.[0];
-      salida.push(formato(this.cuenta, remitente, m.envelope?.subject, m.envelope?.date, texto));
+      salida.push(formato(this.cuenta, remitente, m.envelope?.subject, m.envelope?.date, texto, m.envelope?.messageId));
     }
     return salida;
   }
@@ -358,4 +371,46 @@ function iniciar(g) {
   });
 }
 
-module.exports = { iniciar, estadoPublico, agregarGmail, iniciarSesionOutlook, cancelarLoginOutlook, quitarCuenta, recientes };
+// ---------- Borradores ----------
+
+// Encabezado con acentos/emojis (RFC 2047).
+const encabezado = (t) => /^[\x20-\x7e]*$/.test(t) ? t : `=?UTF-8?B?${Buffer.from(t, 'utf8').toString('base64')}?=`;
+const limpiarLinea = (t) => String(t || '').replace(/[\r\n]+/g, ' ').trim();
+const correoValido = (d) => /^[^\s@<>(),;:"]+@[^\s@<>(),;:"]+\.[^\s@<>(),;:"]+$/.test(d);
+
+function construirMime({ de, para, asunto, cuerpo, inReplyTo }) {
+  const cuerpo64 = Buffer.from(String(cuerpo || '').replace(/\r?\n/g, '\r\n'), 'utf8').toString('base64').replace(/.{76}/g, '$&\r\n');
+  const id = `<${require('crypto').randomUUID()}@asistente.local>`;
+  const lineas = [
+    `From: ${de}`, `To: ${para}`, `Subject: ${encabezado(limpiarLinea(asunto))}`,
+    `Date: ${new Date().toUTCString()}`, `Message-ID: ${id}`,
+    ...(inReplyTo ? [`In-Reply-To: ${limpiarLinea(inReplyTo)}`, `References: ${limpiarLinea(inReplyTo)}`] : []),
+    'MIME-Version: 1.0', 'Content-Type: text/plain; charset=UTF-8', 'Content-Transfer-Encoding: base64', '', cuerpo64,
+  ];
+  return lineas.join('\r\n');
+}
+
+// Crea un borrador en Gmail. Si responderA tiene texto, busca ese correo en
+// los últimos 7 días (por remitente o asunto) y responde en el mismo hilo.
+async function crearBorrador({ para, asunto, cuerpo, responderA }) {
+  const gmail = [...conexiones.values()].find(c => c.cuenta.tipo === 'gmail');
+  if (!gmail) throw new Error('Los borradores necesitan una cuenta de Gmail conectada (Ajustes → Correo).');
+  if (!String(cuerpo || '').trim()) throw new Error('El borrador necesita un texto.');
+  let destino = limpiarLinea(para), titulo = limpiarLinea(asunto), inReplyTo = '';
+  if (responderA && String(responderA).trim()) {
+    const q = String(responderA).toLowerCase().trim();
+    const { mensajes } = await recientes({ horas: 24 * 7, soloNoLeidos: false });
+    const original = mensajes.filter(m => m.tipo === 'gmail').find(m =>
+      m.de.toLowerCase().includes(q) || m.deDireccion.includes(q) || m.asunto.toLowerCase().includes(q));
+    if (!original) throw new Error(`No encontré un correo reciente de "${responderA}" para responder.`);
+    destino ||= original.deDireccion;
+    titulo ||= /^re:/i.test(original.asunto) ? original.asunto : `Re: ${original.asunto}`;
+    inReplyTo = original.messageId;
+  }
+  if (!correoValido(destino)) throw new Error(`"${destino || '(vacío)'}" no es una dirección de correo válida.`);
+  const mime = construirMime({ de: gmail.cuenta.direccion, para: destino, asunto: titulo || '(sin asunto)', cuerpo, inReplyTo });
+  const carpeta = await gmail.guardarBorrador(mime);
+  return { para: destino, asunto: titulo || '(sin asunto)', carpeta, respuesta: !!inReplyTo };
+}
+
+module.exports = { iniciar, estadoPublico, agregarGmail, iniciarSesionOutlook, cancelarLoginOutlook, quitarCuenta, recientes, crearBorrador, _construirMime: construirMime };

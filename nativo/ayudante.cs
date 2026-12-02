@@ -6,6 +6,11 @@
 // - Con "medir:1" envía cada 2 s el uso de la PC con los mismos contadores
 //   que el Administrador de tareas: "medidas:cpu;memoria;disco;red;gpu".
 //   "medir:0" lo detiene: no mide nada si nadie lo está viendo.
+// - "foco:1": avisa cuando cambia la ventana activa (modo enfoque y subirse
+//   a ventanas): "ventana:<hwnd>|<programa>|<izq,arr,der,abj>|<maximizada>|<título>".
+// - "copiar": espera a que sueltes Ctrl/Shift/Alt y pulsa Ctrl+C; responde "copiado".
+// - "seguir:<hwnd>": avisa si esa ventana se mueve, minimiza o cierra:
+//   "rect:<hwnd>|<izq,arr,der,abj>|<ok|min|max|cerrada>". "seguir:0" lo detiene.
 // Se cierra solo cuando el asistente se cierra (fin de la entrada estándar).
 using System;
 using System.Collections.Generic;
@@ -18,6 +23,18 @@ class Ayudante
 {
     [DllImport("shell32.dll")] static extern int SHQueryUserNotificationState(out int estado);
     [DllImport("user32.dll")] static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+    [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, System.Text.StringBuilder s, int n);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
+    [DllImport("user32.dll")] static extern bool IsWindow(IntPtr h);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+    [DllImport("user32.dll")] static extern bool IsZoomed(IntPtr h);
+    [DllImport("user32.dll")] static extern short GetAsyncKeyState(int vk);
+    [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int attr, out RECT r, int size);
+    [StructLayout(LayoutKind.Sequential)] struct RECT { public int Left, Top, Right, Bottom; }
 
     [StructLayout(LayoutKind.Sequential)]
     class EstadoMemoria
@@ -29,6 +46,8 @@ class Ayudante
     [DllImport("kernel32.dll")] static extern bool GlobalMemoryStatusEx([In, Out] EstadoMemoria m);
 
     static volatile bool midiendo = false;
+    static volatile bool foco = false;
+    static long siguiendo = 0; // hwnd de la ventana que se sigue (0 = ninguna)
     static readonly object candado = new object();
 
     static void Escribir(string linea)
@@ -38,6 +57,8 @@ class Ayudante
 
     static void Main()
     {
+        // Coordenadas en píxeles reales de la pantalla (el asistente las convierte).
+        try { SetProcessDPIAware(); } catch { }
         var lector = new Thread(() =>
         {
             string linea;
@@ -46,12 +67,20 @@ class Ayudante
                 linea = linea.Trim().TrimStart((char)0xFEFF);
                 if (linea == "medir:1") midiendo = true;
                 else if (linea == "medir:0") midiendo = false;
+                else if (linea == "foco:1") foco = true;
+                else if (linea == "foco:0") foco = false;
+                else if (linea == "copiar") new Thread(Copiar) { IsBackground = true }.Start();
+                else if (linea.StartsWith("seguir:")) { long h; if (long.TryParse(linea.Substring(7), out h)) Interlocked.Exchange(ref siguiendo, h); }
                 else Tecla(linea);
             }
             Environment.Exit(0);
         });
         lector.IsBackground = true;
         lector.Start();
+
+        var vigia = new Thread(Vigilar);
+        vigia.IsBackground = true;
+        vigia.Start();
 
         var medidor = new Thread(Medir);
         medidor.IsBackground = true;
@@ -168,6 +197,71 @@ class Ayudante
             catch { }
             Thread.Sleep(2000);
         }
+    }
+
+    // ---------- Ventanas ----------
+
+    // Rectángulo visible (sin la sombra invisible de Windows 10/11).
+    static string Rect(IntPtr h)
+    {
+        RECT r;
+        if (DwmGetWindowAttribute(h, 9, out r, Marshal.SizeOf(typeof(RECT))) != 0 && !GetWindowRect(h, out r)) return "0,0,0,0";
+        return r.Left + "," + r.Top + "," + r.Right + "," + r.Bottom;
+    }
+
+    static void Vigilar()
+    {
+        string ultimaVentana = "", ultimoRect = "";
+        long ultimoSeguido = 0;
+        while (true)
+        {
+            try
+            {
+                if (foco)
+                {
+                    IntPtr h = GetForegroundWindow();
+                    if (h != IntPtr.Zero)
+                    {
+                        var titulo = new System.Text.StringBuilder(300);
+                        GetWindowText(h, titulo, 300);
+                        uint pid; GetWindowThreadProcessId(h, out pid);
+                        string programa = "";
+                        try { programa = Process.GetProcessById((int)pid).ProcessName; } catch { }
+                        string linea = "ventana:" + h.ToInt64() + "|" + programa + "|" + Rect(h) + "|" + (IsZoomed(h) ? 1 : 0) + "|" + titulo.ToString().Replace('\n', ' ');
+                        if (linea != ultimaVentana) { ultimaVentana = linea; Escribir(linea); }
+                    }
+                }
+                else ultimaVentana = "";
+
+                long s = Interlocked.Read(ref siguiendo);
+                if (s != ultimoSeguido) { ultimoSeguido = s; ultimoRect = ""; }
+                if (s != 0)
+                {
+                    IntPtr h = new IntPtr(s);
+                    string estado = !IsWindow(h) || !IsWindowVisible(h) ? "cerrada" : IsIconic(h) ? "min" : IsZoomed(h) ? "max" : "ok";
+                    string linea = "rect:" + s + "|" + (estado == "cerrada" ? "0,0,0,0" : Rect(h)) + "|" + estado;
+                    if (linea != ultimoRect) { ultimoRect = linea; Escribir(linea); }
+                    if (estado == "cerrada") Interlocked.CompareExchange(ref siguiendo, 0, s);
+                }
+            }
+            catch { }
+            Thread.Sleep(siguiendo != 0 ? 250 : 1000);
+        }
+    }
+
+    // Copia la selección del programa activo: espera a que sueltes las teclas
+    // del atajo (si no, saldría Ctrl+Shift+C) y pulsa Ctrl+C.
+    static void Copiar()
+    {
+        var limite = DateTime.Now.AddMilliseconds(1500);
+        while (DateTime.Now < limite && ((GetAsyncKeyState(0x10) & 0x8000) != 0 || (GetAsyncKeyState(0x11) & 0x8000) != 0 || (GetAsyncKeyState(0x12) & 0x8000) != 0 || (GetAsyncKeyState(0x5B) & 0x8000) != 0))
+            Thread.Sleep(20);
+        keybd_event(0x11, 0, 0, UIntPtr.Zero);  // Ctrl abajo
+        keybd_event(0x43, 0, 0, UIntPtr.Zero);  // C abajo
+        keybd_event(0x43, 0, 2, UIntPtr.Zero);  // C arriba
+        keybd_event(0x11, 0, 2, UIntPtr.Zero);  // Ctrl arriba
+        Thread.Sleep(120);
+        Escribir("copiado");
     }
 
     // ---------- Teclas multimedia ----------

@@ -65,7 +65,7 @@ button.peligro { color: #c94040; }
 }
 label { display: flex; flex-direction: column; gap: 4px; font-weight: 600; font-size: 13px; }
 label.casilla { flex-direction: row; align-items: center; gap: 8px; font-weight: 400; font-size: 14px; }
-input:not([type]), input[type=password], input[type=time], select, textarea {
+input:not([type]), input[type=password], input[type=time], input[type=number], select, textarea {
   font: inherit; font-weight: 400; padding: 8px 10px; border-radius: 8px;
   border: 1px solid var(--borde); background: var(--fondo); color: var(--texto); outline: none;
 }
@@ -165,3 +165,33 @@ nav button { font-size: 13.5px; }
 .columna .extra { font-size: 11px; white-space: nowrap; }
 .columna .dia { font-size: 12px; font-weight: 600; text-transform: capitalize; }
 #editor-estilo, #editor-temas { width: 100%; }
+
+/* ---------- 1.2: colores de avisos, diagnóstico, hábitos, escenas ---------- */
+#lista-avisos li[data-tipo] { border-left: 4px solid var(--color-aviso, var(--borde)); }
+[data-tipo="recordatorio"] { --color-aviso: #f08c2e; }
+[data-tipo="calendario"]   { --color-aviso: #3b82f6; }
+[data-tipo="correo"]       { --color-aviso: #8b5cf6; }
+[data-tipo="pomodoro"]     { --color-aviso: #e5484d; }
+[data-tipo="bienestar"]    { --color-aviso: #22a06b; }
+[data-tipo="clima"]        { --color-aviso: #0ea5e9; }
+[data-tipo="resumen"]      { --color-aviso: #eab308; }
+[data-tipo="enfoque"]      { --color-aviso: #f43f5e; }
+[data-tipo="habito"]       { --color-aviso: #10b981; }
+[data-tipo="escena"]       { --color-aviso: #6366f1; }
+[data-tipo="actualizacion"]{ --color-aviso: #64748b; }
+.diag-info { background: var(--panel); border: 1px solid var(--borde); border-radius: 10px; padding: 10px 12px; font: 12px Consolas, monospace; white-space: pre-wrap; margin: 10px 0; }
+.lista.diag li { flex-direction: column; align-items: flex-start; gap: 2px; }
+.lista.diag li .texto { font: 12px Consolas, monospace; white-space: pre-wrap; word-break: break-word; }
+.lista.diag li.diag-error { border-left: 4px solid #d04a4a; }
+.lista.diag li.diag-aviso { border-left: 4px solid #eab308; }
+.lista.diag li.diag-info { border-left: 4px solid #3b82f6; }
+.lista.habitos li .emoji { font-size: 22px; }
+.lista.habitos li .texto { display: flex; flex-direction: column; gap: 3px; flex: 1; min-width: 0; }
+.barra-habito { display: block; height: 6px; border-radius: 3px; background: var(--rosa-suave); overflow: hidden; }
+.barra-habito span { display: block; height: 100%; background: var(--rosa); border-radius: 3px; transition: width .3s; }
+.lista.habitos li.cumplido .barra-habito span { background: #22a06b; }
+input.corto { width: 70px; flex: none; }
+.tarjeta.escena { margin-bottom: 10px; }
+.opciones-proveedor.dos { grid-template-columns: repeat(2, 1fr); }
+#resultados-conv mark { background: #fde68a; color: inherit; border-radius: 3px; padding: 0 1px; }
+#resultados-conv .frag { display: block; }

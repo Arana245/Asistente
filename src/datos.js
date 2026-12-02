@@ -76,6 +76,23 @@ const POR_DEFECTO = {
   cumpleanos: '',           // 'MM-DD'
   actualizaciones: { auto: true },
   ultimoOrden: null,
+  // 1.2
+  subirseVentanas: true,
+  cambiarMonitor: true,
+  enfoque: {
+    activo: true,
+    lista: ['YouTube', 'Facebook', 'Instagram', 'TikTok', 'Netflix', 'Twitter', 'X.com', 'Reddit', 'Twitch', 'Prime Video', 'Disney+', 'steam', 'EpicGamesLauncher'],
+  },
+  escenas: [
+    { id: 'e-trabajo', nombre: 'Modo trabajo', emoji: '💼', apps: [], sitios: [], pomodoro: true, detenerPomodoro: false, silenciarMinutos: 50, reanudarAvisos: false },
+    { id: 'e-descanso', nombre: 'Modo descanso', emoji: '☕', apps: [], sitios: [], pomodoro: false, detenerPomodoro: true, silenciarMinutos: 0, reanudarAvisos: true },
+  ],
+  celular: {
+    activo: false, servicio: 'ntfy', servidor: 'https://ntfy.sh', tema: '', ausenteMinutos: 5,
+    tipos: { recordatorio: true, calendario: true, correo: true, pomodoro: false },
+    telegramTokenCifrado: '', telegramChatId: '',
+  },
+  habitos: [],
 };
 
 let config = cargar();
@@ -90,9 +107,12 @@ function cargar() {
   c.calendario = { ...structuredClone(POR_DEFECTO.calendario), ...c.calendario };
   c.calendario.google = { ...structuredClone(POR_DEFECTO.calendario.google), ...c.calendario.google };
   c.calendario.microsoft = { ...structuredClone(POR_DEFECTO.calendario.microsoft), ...c.calendario.microsoft };
-  for (const k of ['clima', 'resumenManana', 'estadisticas', 'pantallaCompleta', 'actualizaciones', 'monitor']) {
+  for (const k of ['clima', 'resumenManana', 'estadisticas', 'pantallaCompleta', 'actualizaciones', 'monitor', 'enfoque', 'celular']) {
     c[k] = { ...structuredClone(POR_DEFECTO[k]), ...(c[k] || {}) };
   }
+  c.celular.tipos = { ...structuredClone(POR_DEFECTO.celular.tipos), ...(c.celular.tipos || {}) };
+  if (!Array.isArray(c.escenas)) c.escenas = structuredClone(POR_DEFECTO.escenas);
+  if (!Array.isArray(c.habitos)) c.habitos = [];
   c.historialAvisos ||= [];
   c.rutinasPersonalizadas ||= [];
   c.calendario.notificados ||= [];
@@ -412,9 +432,57 @@ function borrarTodasLasConversaciones() {
 // Texto visible de la conversación (para mostrarlo al reabrir el chat).
 function historialVisible(id) {
   const conv = obtenerConversacion(id);
-  if (!conv) return [];
+  return conv ? textoDeMensajes(conv.mensajes).slice(-30) : [];
+}
+
+// Conversación sin cargarla en memoria (para buscar y exportar todas).
+function leerConversacion(id) {
+  if (conversaciones.has(id)) return conversaciones.get(id);
+  try { return JSON.parse(fs.readFileSync(rutaConversacion(id), 'utf8')); } catch { return null; }
+}
+
+function idsDeConversaciones() {
+  const ids = new Set(conversaciones.keys());
+  try { for (const f of fs.readdirSync(DIR_CONVERSACIONES)) if (f.endsWith('.json')) ids.add(f.slice(0, -5)); } catch { /* sin carpeta */ }
+  ids.delete('_prueba'); ids.delete('_rapido');
+  return [...ids];
+}
+
+// Busca un texto en todas las conversaciones; devuelve fragmentos.
+function buscarEnConversaciones(consulta, max = 40) {
+  const q = String(consulta || '').trim().toLowerCase();
+  if (q.length < 2) return [];
   const salida = [];
-  for (const m of conv.mensajes) {
+  for (const id of idsDeConversaciones()) {
+    const conv = leerConversacion(id);
+    if (!conv) continue;
+    const nombre = buscarPersonaje(id)?.nombre || 'Personaje eliminado';
+    for (const m of textoDeMensajes(conv.mensajes || [])) {
+      const i = m.texto.toLowerCase().indexOf(q);
+      if (i === -1) continue;
+      const desde = Math.max(0, i - 60);
+      salida.push({ personajeId: id, personaje: nombre, rol: m.rol, fragmento: (desde ? '…' : '') + m.texto.slice(desde, i + q.length + 80).replace(/\s+/g, ' ') + (i + q.length + 80 < m.texto.length ? '…' : '') });
+      if (salida.length >= max) return salida;
+    }
+  }
+  return salida;
+}
+
+// Conversación de un personaje como texto Markdown (para guardarla en un archivo).
+function exportarConversacion(id) {
+  const conv = leerConversacion(id);
+  const p = buscarPersonaje(id);
+  if (!conv) return null;
+  const quien = p?.nombre || 'Asistente';
+  const usuario = String(config.nombreUsuario || '').trim() || 'Tú';
+  const lineas = [`# Conversación con ${quien}`, '', `Exportada el ${new Date().toLocaleString('es-MX')}.`, ''];
+  for (const m of textoDeMensajes(conv.mensajes || [])) lineas.push(`**${m.rol === 'user' ? usuario : quien}:** ${m.texto}`, '');
+  return lineas.join('\n');
+}
+
+function textoDeMensajes(mensajes) {
+  const salida = [];
+  for (const m of mensajes) {
     if (m.role === 'system') continue;
     if (typeof m.content === 'string') { salida.push({ rol: m.role, texto: m.content }); continue; }
     // Los bloques que empiezan con "<" son contexto añadido por la app
@@ -424,7 +492,7 @@ function historialVisible(id) {
     if (m.role === 'user') salida.push({ rol: 'user', texto });
     else salida.push({ rol: 'assistant', texto: texto.replace(/^\s*\[[a-zñ]+\]\s*/i, '') });
   }
-  return salida.slice(-30);
+  return salida;
 }
 
 module.exports = {
@@ -437,4 +505,5 @@ module.exports = {
   recordarDato, olvidarDato,
   agregarNota, marcarNota, borrarNota,
   obtenerConversacion, nuevaConversacion, recortarSiHaceFalta, guardarConversacion, borrarConversacion, borrarTodasLasConversaciones, historialVisible,
+  buscarEnConversaciones, exportarConversacion, idsDeConversaciones,
 };

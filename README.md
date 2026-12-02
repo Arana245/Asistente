@@ -4,11 +4,15 @@ Personajes que viven en tu escritorio de Windows, caminan por la pantalla y te a
 
 ## Instalarlo
 
-Ejecuta **`dist\Asistente Setup 1.1.0.exe`**. Crea accesos en el menú Inicio y el escritorio y se desinstala desde Configuración → Aplicaciones. Como el instalador no está firmado digitalmente, Windows puede mostrar “Windows protegió tu PC”: pulsa **Más información → Ejecutar de todas formas**.
+Descarga el instalador más reciente desde **[Releases](https://github.com/Arana245/Asistente/releases/latest)** (o ejecuta **`dist\Asistente Setup 1.2.0.exe`** si lo compilaste tú). Crea accesos en el menú Inicio y el escritorio y se desinstala desde Configuración → Aplicaciones. Como el instalador no está firmado digitalmente, Windows puede mostrar “Windows protegió tu PC”: pulsa **Más información → Ejecutar de todas formas**.
 
 Para generar el instalador otra vez después de cambiar el código: `npm run dist` (compila también el ayudante nativo `nativo/ayudante.cs` con el compilador de C# que trae Windows).
 
-**Actualizaciones automáticas:** la versión instalada revisa las versiones publicadas en GitHub Releases al arrancar y cada 6 horas, las descarga en segundo plano y las instala al cerrar. Para publicar una versión: sube el número en `package.json` y crea un *release* en GitHub con el instalador, su `.blockmap` y `latest.yml` (todo sale en `dist/`).
+**Actualizaciones automáticas:** la versión instalada revisa las versiones publicadas en GitHub Releases al arrancar y cada 6 horas, las descarga en segundo plano y las instala al cerrar. 
+
+**Para publicar una versión:** sube el número en `package.json`, haz commit y sube una etiqueta igual (`git tag v1.2.0` y `git push origin v1.2.0`). GitHub Actions compila el instalador y crea el release solo (`.github/workflows/release.yml`). Cada cambio que se sube también pasa por las pruebas automáticas (`ci.yml`).
+
+**Pruebas:** `npm test`. No abren ventanas ni tocan tus datos: usan una carpeta temporal.
 
 ## Abrirlo en modo desarrollo
 
@@ -48,14 +52,23 @@ Pídeselo con tus palabras:
 - **Calendario (Google y Outlook):** consulta eventos de los próximos 7 días y recibe avisos hasta 10 minutos antes. Solo lectura; requiere conectar cada cuenta.
 - **Correo (Gmail y Hotmail):** avisa cuando llega un correo nuevo (por defecto solo los importantes) y responde a “¿tengo correos nuevos?”. Solo lee: nunca envía, borra ni marca como leído. Se configura en Ajustes → Correo (Gmail con contraseña de aplicación; Hotmail con inicio de sesión de Microsoft, de solo lectura). Opcionalmente resume cada correo con IA.
 - **Filtros de correo:** en Ajustes → Correo puedes silenciar remitentes o dominios, uno por línea.
+- **Borradores de respuesta (Gmail):** “contéstale a Michelle que sí puedo el jueves” deja el borrador en tu carpeta Borradores de Gmail, en el mismo hilo. Nunca envía: lo revisas y lo envías tú.
+- **Hábitos:** “ya tomé un vaso de agua”, “¿cómo van mis hábitos?”. Metas diarias con racha de días seguidos y celebraciones (Ajustes → Hábitos).
+- **Escenas:** “activa el modo trabajo”. Abren varias apps y sitios, inician o detienen un Pomodoro y pausan los avisos no urgentes (Ajustes → Enfoque y escenas, menú de la bandeja o Ctrl + Shift + K).
 - **Memoria:** recuerda lo que le cuentas de ti (nombre, gustos…) aunque cierres la app. Se ve y se edita en Ajustes → Memoria.
 
 Además:
 
 - **Comandos rápidos:** `Ctrl + Shift + K` abre un panel para chat, tareas, correo, calendario, Pomodoro, aplicaciones, sitios, notas y recordatorios.
+- **Explicar lo que selecciones:** selecciona texto en cualquier programa y pulsa `Ctrl + Shift + E`. Aparece una ventanita para explicarlo, traducirlo, resumirlo o corregirlo, y tu portapapeles queda como estaba.
 - **Atajo de voz:** `Ctrl + Shift + M` empieza o detiene el dictado del chat. El micrófono solo se activa al pulsarlo.
 - **Rutinas diarias:** en Ajustes → Rutina y clima puedes programar a una hora mostrar el resumen, iniciar un Pomodoro o abrir el chat.
 - **Centro de avisos:** conserva los avisos recientes; puedes marcarlos como leídos o posponerlos 10 minutos.
+- **Avisos al celular:** si no estás en la PC, los recordatorios, eventos y correos urgentes te llegan al teléfono con **ntfy** (gratis, sin cuenta) o con un bot de **Telegram** (Ajustes → Avisos al celular).
+- **Modo enfoque:** durante un Pomodoro, si abres YouTube, redes sociales o un juego, el personaje te lo recuerda (Ajustes → Enfoque y escenas).
+- **Colores por tipo de aviso:** recordatorios en naranja, calendario en azul, correo en morado, Pomodoro en rojo, bienestar en verde, clima en celeste, resúmenes en amarillo, hábitos en verde esmeralda y escenas en índigo. Se ven en el globo, en el chat y en el Centro de avisos.
+- **Buscar y exportar conversaciones:** Ajustes → Memoria.
+- **Diagnóstico:** Ajustes → Diagnóstico muestra los errores recientes, con las claves ocultas, para copiarlos. También quedan en `registro.log`.
 - **Horario de descanso:** configura horas diarias para ocultar los personajes y posponer avisos hasta que termine el descanso.
 
 - **Expresiones:** en Ajustes → Personajes sube fotos del mismo personaje (alegría, pensando, sorpresa, tristeza, saludando) y cambiará de cara según lo que diga.
@@ -66,6 +79,8 @@ Además:
 - **Respaldo:** Ajustes → General → Crear respaldo / Restaurar respaldo (sin claves ni contraseñas).
 - **Bienestar:** avisos para tomar agua, estirarte y descansar la vista (Ajustes → Bienestar).
 - **Movimiento:** respira, voltea a ver el cursor, camina sola, salta, se columpia al arrastrarla y se duerme si no usas la PC.
+- **Se sube a tus ventanas:** camina por el borde de arriba de la ventana activa y la acompaña si la mueves. Se baja si la cierras, minimizas o maximizas. Necesita espacio arriba de la ventana: con los tamaños más grandes casi nunca cabe.
+- **Varios monitores:** camina de una pantalla a otra.
 
 ## Inteligencia
 
@@ -80,9 +95,9 @@ Además:
 - El modelo de voz solo se carga al usar 🎤, usa como máximo dos hilos de CPU en modo WASM y se libera tras un minuto sin dictar.
 - **Modo ahorro** (menú o Ajustes → General): animación a 4 cuadros por segundo, sin movimientos aleatorios, paseos ni seguimiento del cursor.
 - Cada personaje extra en pantalla suma trabajo a la tarjeta de video: si notas la PC lenta, deja menos personajes o activa el modo ahorro.
-- Un ayudante nativo muy pequeño (`ayudante.exe`, ~5 KB) detecta la pantalla completa y envía las teclas multimedia sin abrir PowerShell. Mide el rendimiento solo mientras el panel está visible (≈0.3 % de un núcleo).
+- Un ayudante nativo muy pequeño (`ayudante.exe`, ~5 KB) detecta la pantalla completa y envía las teclas multimedia sin abrir PowerShell. Mide el rendimiento solo mientras el panel está visible (≈0.3 % de un núcleo). Vigila la ventana activa solo durante un Pomodoro (modo enfoque) o si está activado subirse a las ventanas.
 - El clima, las actualizaciones y el calendario se consultan pocas veces y con caché; las estadísticas se guardan cada 5 minutos.
 
 ## Dónde se guardan los datos
 
-`%APPDATA%\asistente-escritorio\`: `config.json` (ajustes, memoria, notas, recordatorios), `personajes\` (imágenes) y `conversaciones\`.
+`%APPDATA%\asistente-escritorio\`: `config.json` (ajustes, memoria, notas, recordatorios, hábitos), `personajes\` (imágenes), `conversaciones\` y `registro.log` (errores recientes).

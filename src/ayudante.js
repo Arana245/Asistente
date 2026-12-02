@@ -13,6 +13,18 @@ let reintentos = 0;
 let alMedidas = () => {};
 let ultimasMedidas = null;
 const interesados = new Set(); // quién necesita medidas ('panel', 'herramienta'…)
+const interesadosFoco = new Set(); // quién necesita saber la ventana activa ('enfoque', 'ventanas')
+let alVentana = () => {};
+let alRect = () => {};
+let esperandoCopia = null;
+let ventanaActiva = null;
+
+// "ventana:<hwnd>|<programa>|<l,t,r,b>|<max>|<título>" → objeto
+function leerVentana(l) {
+  const partes = l.slice(8).split('|');
+  const [izq, arr, der, abj] = (partes[2] || '0,0,0,0').split(',').map(Number);
+  return { hwnd: Number(partes[0]), programa: partes[1] || '', rect: { x: izq, y: arr, width: der - izq, height: abj - arr }, maximizada: partes[3] === '1', titulo: partes.slice(4).join('|') };
+}
 
 function ruta() {
   const r = app.isPackaged
@@ -27,6 +39,7 @@ function iniciar(fn) {
   if (!exe) { console.warn('Ayudante nativo no disponible.'); return; }
   proceso = spawn(exe, [], { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
   if (interesados.size) proceso.stdin.write('medir:1\n');
+  if (interesadosFoco.size) proceso.stdin.write('foco:1\n');
   let resto = '';
   proceso.stdout.setEncoding('utf8');
   proceso.stdout.on('data', (d) => {
@@ -40,6 +53,14 @@ function iniciar(fn) {
         alMedidas(ultimasMedidas);
         continue;
       }
+      if (l.startsWith('ventana:')) { ventanaActiva = leerVentana(l); try { alVentana(ventanaActiva); } catch (e) { console.warn('Ventana activa:', e.message); } continue; }
+      if (l.startsWith('rect:')) {
+        const [h, r, estado] = l.slice(5).split('|');
+        const [izq, arr, der, abj] = r.split(',').map(Number);
+        try { alRect({ hwnd: Number(h), rect: { x: izq, y: arr, width: der - izq, height: abj - arr }, estado }); } catch (e) { console.warn('Seguir ventana:', e.message); }
+        continue;
+      }
+      if (l === 'copiado') { esperandoCopia?.(); esperandoCopia = null; continue; }
       const m = /^pantalla:(\d+)/.exec(l);
       if (!m) continue;
       const activo = m[1] !== '0';
@@ -92,11 +113,35 @@ async function medidaActual() {
   } finally { medir('consulta', false); }
 }
 
+// Ventana activa: el ayudante solo la vigila mientras alguien la necesita.
+function foco(quien, activo) {
+  const antes = interesadosFoco.size;
+  if (activo) interesadosFoco.add(quien); else interesadosFoco.delete(quien);
+  if (!!antes !== !!interesadosFoco.size && proceso?.stdin.writable) proceso.stdin.write(interesadosFoco.size ? 'foco:1\n' : 'foco:0\n');
+  if (!interesadosFoco.size) ventanaActiva = null;
+}
+
+// Sigue una ventana (0 = dejar de seguir).
+function seguir(hwnd) { if (proceso?.stdin.writable) proceso.stdin.write(`seguir:${Math.trunc(Number(hwnd)) || 0}\n`); }
+
+// Copia la selección del programa activo (pulsa Ctrl+C cuando sueltas el atajo).
+function copiarSeleccion() {
+  if (!proceso?.stdin.writable) return Promise.reject(new Error('El ayudante nativo no está disponible.'));
+  return new Promise((resolve) => {
+    const t = setTimeout(() => { esperandoCopia = null; resolve(); }, 2500);
+    esperandoCopia = () => { clearTimeout(t); resolve(); };
+    proceso.stdin.write('copiar\n');
+  });
+}
+
 function detener() { reintentos = 99; try { proceso?.stdin.end(); } catch { /* ya cerrado */ } }
 
 module.exports = {
-  iniciar, tecla, detener, medir, medidaActual,
+  iniciar, tecla, detener, medir, medidaActual, foco, seguir, copiarSeleccion,
   alMedidas: (fn) => { alMedidas = fn; },
+  alVentana: (fn) => { alVentana = fn; },
+  alRect: (fn) => { alRect = fn; },
+  ventanaActiva: () => ventanaActiva,
   disponible: () => !!proceso,
   pantallaCompleta: () => pantallaCompleta,
 };
