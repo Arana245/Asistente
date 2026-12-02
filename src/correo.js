@@ -30,6 +30,7 @@ function estadoPublico() {
   return {
     cuentas: conf().cuentas.map(c => ({ id: c.id, tipo: c.tipo, direccion: c.direccion, ...(estados.get(c.id) || { estado: 'desconectado', error: '' }) })),
     soloImportantes: conf().soloImportantes,
+    remitentesSilenciados: conf().remitentesSilenciados || [],
     resumenIA: conf().resumenIA,
     outlookClientId: conf().outlookClientId,
     loginOutlook: loginOutlook && { codigo: loginOutlook.codigo, url: loginOutlook.url },

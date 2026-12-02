@@ -44,6 +44,7 @@ const POR_DEFECTO = {
   memoria: [],
   notas: [],
   recordatorios: [],
+  rutinasPersonalizadas: [],
   historialAvisos: [],
   horarioDescanso: { activo: false, inicio: '22:00', fin: '07:00', ocultarPersonajes: true, silenciarAvisos: true },
   calendario: {
@@ -62,6 +63,7 @@ const POR_DEFECTO = {
   correo: {
     cuentas: [],            // [{id, tipo: 'gmail'|'outlook', direccion, secretoCifrado}]
     soloImportantes: true,  // Principal (Gmail) / Prioritarios (Outlook)
+    remitentesSilenciados: [],
     resumenIA: false,
     outlookClientId: '',
   },
@@ -92,6 +94,7 @@ function cargar() {
     c[k] = { ...structuredClone(POR_DEFECTO[k]), ...(c[k] || {}) };
   }
   c.historialAvisos ||= [];
+  c.rutinasPersonalizadas ||= [];
   c.calendario.notificados ||= [];
   // Migración desde la primera versión (un solo personaje activo).
   if (c.personajeActivo && !c.enPantalla.length) c.enPantalla = [c.personajeActivo];

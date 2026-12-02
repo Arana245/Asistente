@@ -379,7 +379,7 @@ function actualizarPose() {
     animador.objetivo.hablar = enviando && textoActual ? 1 : 0;
   }
   const activo = modo === 'caminando' || arrastre || enviando;
-  setTimeout(actualizarPose, activo ? 100 : modo === 'durmiendo' ? 1000 : 250);
+  setTimeout(actualizarPose, activo ? 100 : modo === 'durmiendo' ? 2000 : 500);
 }
 actualizarPose();
 
@@ -869,6 +869,8 @@ btnVoz.addEventListener('click', async () => {
     entrada.focus();
   }
 });
+
+api.alActivarMicrofono(() => btnVoz.click());
 
 // ---------- Enviar mensajes ----------
 

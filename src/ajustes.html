@@ -201,6 +201,16 @@
         <div class="botones"><button id="resumen-guardar" class="primario">Guardar</button><button id="resumen-ahora">Mostrarlo ahora</button><span id="resultado-resumen" class="resultado"></span></div>
       </div>
 
+      <h2 class="separado">Rutinas diarias</h2>
+      <p class="ayuda">Programa acciones sencillas a una hora fija. Puedes crear varias y quitarlas cuando quieras.</p>
+      <form id="form-rutina-personalizada" class="tarjeta">
+        <label>Nombre<input id="rp-nombre" maxlength="40" placeholder="Empezar el día" required></label>
+        <label>Hora<input id="rp-hora" type="time" value="09:00" required></label>
+        <label>Acción<select id="rp-accion"><option value="resumen">Mostrar mi resumen</option><option value="pomodoro">Iniciar un Pomodoro</option><option value="chat">Abrir el chat</option></select></label>
+        <button class="primario">Agregar rutina</button>
+        <ul id="lista-rutinas-personalizadas" class="lista"></ul>
+      </form>
+
       <h2 class="separado">Clima</h2>
       <p class="ayuda">Pregúntale <i>“¿va a llover hoy?”</i> o <i>“¿cómo estará el fin de semana?”</i>. Usa Open-Meteo (gratis, sin cuenta); solo se envía la ubicación de la ciudad que elijas.</p>
       <div class="tarjeta">
@@ -247,6 +257,10 @@
       <div class="tarjeta">
         <label class="casilla"><input type="checkbox" id="c-importantes"> Avisar solo de correos importantes (bandeja Principal en Gmail, Prioritarios en Hotmail)</label>
         <label class="casilla"><input type="checkbox" id="c-resumen"> Resumir cada correo con IA y marcar los urgentes</label>
+        <label>Silenciar remitentes (un correo o dominio por línea)
+          <textarea id="c-silenciados" rows="3" placeholder="boletin@ejemplo.com&#10;promociones.ejemplo.com"></textarea>
+        </label>
+        <button id="c-silenciados-guardar">Guardar filtros de avisos</button>
         <p class="ayuda">Con Claude, el texto de cada correo nuevo se envía a Anthropic para resumirlo (cuesta una fracción de centavo). Con Ollama, el resumen se hace en tu PC. Sin esta opción solo ves remitente y asunto.</p>
       </div>
 
@@ -311,7 +325,7 @@
         <div id="cal-ms-login" class="codigo-login" hidden><p>Escribe este código en la página de Microsoft:</p><div id="cal-ms-codigo" class="codigo"></div><button id="cal-ms-abrir">Abrir Microsoft</button></div>
         <p id="cal-ms-estado" class="resultado"></p>
       </div>
-      <div class="botones"><button id="cal-actualizar">Actualizar eventos</button><span id="cal-actualizado" class="resultado"></span></div>
+      <div class="botones"><button id="cal-actualizar">Actualizar eventos</button><button id="reunion-preparar">Prepararme para la próxima reunión</button><span id="cal-actualizado" class="resultado"></span></div>
       <ul id="lista-eventos" class="lista"></ul>
     </section>
 
@@ -382,6 +396,7 @@
           </select>
         </label>
         <p class="ayuda" id="estado-atajo"></p>
+        <p class="ayuda">Atajo para hablar: <b>Ctrl + Shift + M</b>. Presiónalo para empezar a grabar y otra vez para detener y transcribir. El micrófono permanece apagado el resto del tiempo.</p>
         <label>Tamaño de los personajes
           <select id="tamano">
             <option value="pequeno">Pequeño</option>

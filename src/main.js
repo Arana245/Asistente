@@ -64,6 +64,7 @@ const archivosPendientes = new Map(); // id -> { bloque, vence } (archivos solta
 let bandeja = null;
 let ultimaUsada = null;
 let atajoActivo = null;
+const ATAJO_MICROFONO = 'Control+Shift+M';
 
 const config = () => datos.config;
 
@@ -246,6 +247,7 @@ function estadoAjustes() {
     correo: correo.estadoPublico(), calendario: calendario.estadoPublico(), historialAvisos: centroAvisos.listar(),
     clima: { ciudad: c.clima.ciudad, alertas: c.clima.alertas, configurado: Number.isFinite(c.clima.lat) },
     resumenManana: c.resumenManana, estadisticas: estadisticas.ultimosDias(7),
+    rutinasPersonalizadas: c.rutinasPersonalizadas || [],
     actualizaciones: { ...c.actualizaciones, ...actualizador.estado(), instalada: app.isPackaged },
   };
 }
@@ -452,6 +454,22 @@ function registrarAtajo() {
     try { if (a && globalShortcut.register(a, abrirChatPrincipal)) { atajoActivo = a; break; } } catch { /* atajo inválido */ }
   }
   try { globalShortcut.register('Control+Shift+K', abrirComandos); } catch { /* atajo ocupado */ }
+  try { globalShortcut.register(ATAJO_MICROFONO, activarMicrofono); } catch { /* atajo ocupado */ }
+}
+
+function activarMicrofono() {
+  if (avisos.ocultarPersonajes() || (enPantallaCompleta && config().pantallaCompleta.ocultar)) return;
+  if (!ventanas.size && config().personajes[0]) {
+    config().enPantalla = [config().personajes[0].id];
+    datos.guardar();
+    sincronizarVentanas();
+  }
+  const [, v] = ventanaPrincipal();
+  if (!v || v.isDestroyed()) return;
+  if (!v.isVisible()) v.show();
+  v.focus();
+  v.webContents.send('abrir-chat');
+  setTimeout(() => { if (!v.isDestroyed()) v.webContents.send('activar-microfono'); }, 350);
 }
 
 // ---------- Avisos ----------
@@ -914,6 +932,19 @@ ipcMain.handle('rutina-guardar', (_e, r = {}) => {
   enviarEstado();
   return true;
 });
+ipcMain.handle('rutina-personalizada-guardar', (_e, r = {}) => {
+  const hora = String(r.hora || '');
+  const nombre = String(r.nombre || '').trim().slice(0, 40);
+  const accion = ['resumen', 'pomodoro', 'chat'].includes(r.accion) ? r.accion : '';
+  if (!nombre || !/^([01]\d|2[0-3]):[0-5]\d$/.test(hora) || !accion) return { ok: false };
+  config().rutinasPersonalizadas ||= [];
+  config().rutinasPersonalizadas.push({ id: require('crypto').randomUUID(), nombre, hora, accion, ultimoDia: '' });
+  datos.guardar(); enviarEstadoAjustes(); return { ok: true };
+});
+ipcMain.handle('rutina-personalizada-borrar', (_e, id) => {
+  config().rutinasPersonalizadas = (config().rutinasPersonalizadas || []).filter(r => r.id !== id);
+  datos.guardar(); enviarEstadoAjustes(); return true;
+});
 ipcMain.handle('resumen-ahora', async () => { await resumenDiario(true); return true; });
 
 const fechaClave = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -960,6 +991,24 @@ async function resumenDiario(manual = false) {
   if (partes.length === 1) partes.push('Hoy no tienes nada agendado. ¡Que sea un gran día!');
   entregarAviso({ tipo: 'resumen', persistente: true, celebrar: !!esCumple, texto: partes.join('\n') });
 }
+
+function revisarRutinasPersonalizadas() {
+  const ahora = new Date();
+  const hoy = fechaClave(ahora);
+  const hora = `${String(ahora.getHours()).padStart(2, '0')}:${String(ahora.getMinutes()).padStart(2, '0')}`;
+  for (const r of config().rutinasPersonalizadas || []) {
+    if (r.hora !== hora || r.ultimoDia === hoy) continue;
+    r.ultimoDia = hoy;
+    datos.guardar();
+    if (r.accion === 'resumen') resumenDiario(true);
+    else if (r.accion === 'pomodoro') {
+      entregarAviso({ tipo: 'bienestar', persistente: false, texto: `⏱️ Rutina: ${r.nombre}. Empezó tu Pomodoro.` });
+      avisos.iniciarPomodoro(config().pomodoro.trabajo, config().pomodoro.descanso);
+    } else if (r.accion === 'chat') abrirChatPrincipal();
+  }
+}
+const temporizadorRutinas = setInterval(revisarRutinasPersonalizadas, 15000);
+temporizadorRutinas.unref?.();
 
 // ---------- Respaldo y actualizaciones ----------
 
@@ -1009,6 +1058,28 @@ ipcMain.handle('calendario-microsoft-conectar', async (_e, clientId) => {
 });
 ipcMain.handle('calendario-cancelar', (_e, provider) => calendario.cancelar(provider));
 ipcMain.handle('calendario-actualizar', async () => { try { const eventos = await calendario.actualizarEventos(); enviarEstadoAjustes(); return { ok: true, eventos }; } catch (e) { return { ok: false, error: e.message }; } });
+ipcMain.handle('reunion-preparar', async () => {
+  try {
+    if (calendario.estadoPublico().google.conectado || calendario.estadoPublico().microsoft.conectado) await calendario.actualizarEventos();
+    const ahora = Date.now();
+    const reunion = calendario.estadoPublico().eventos
+      .filter(e => e.inicio >= ahora && e.inicio <= ahora + 7 * 86400000)
+      .sort((a, b) => a.inicio - b.inicio)[0];
+    if (!reunion) return { ok: false, error: 'No encontré próximas reuniones en los calendarios conectados.' };
+    const palabras = reunion.titulo.toLocaleLowerCase().match(/[\p{L}\p{N}]{4,}/gu) || [];
+    const coincide = (texto) => palabras.some(p => String(texto || '').toLocaleLowerCase().includes(p));
+    const notas = config().notas.filter(n => coincide(n.texto)).slice(0, 3);
+    const correos = await correo.recientes({ horas: 72, soloNoLeidos: false }).catch(() => ({ mensajes: [] }));
+    const mensajes = (correos.mensajes || []).filter(m => coincide(`${m.asunto} ${m.texto}`)).slice(0, 3);
+    const fecha = new Date(reunion.inicio).toLocaleString('es-MX', { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
+    const partes = [`📅 Preparación: ${reunion.titulo}`, `${fecha}${reunion.lugar ? ` · ${reunion.lugar}` : ''}`];
+    if (notas.length) partes.push('📝 Notas relacionadas:\n' + notas.map(n => `• ${String(n.texto).slice(0, 140)}`).join('\n'));
+    if (mensajes.length) partes.push('✉️ Correos relacionados de los últimos 3 días:\n' + mensajes.map(m => `• ${m.de}: ${m.asunto}`).join('\n'));
+    if (!notas.length && !mensajes.length) partes.push('No encontré notas ni correos recientes relacionados.');
+    entregarAviso({ tipo: 'resumen', persistente: true, texto: partes.join('\n') });
+    return { ok: true };
+  } catch (e) { return { ok: false, error: e.message }; }
+});
 ipcMain.handle('calendario-desconectar', async (_e, provider) => {
   const r = await dialog.showMessageBox(ventanaAjustes, { type: 'question', buttons: ['Desconectar', 'Cancelar'], defaultId: 1, cancelId: 1, message: '¿Desconectar este calendario?', detail: 'Se borrará del equipo el acceso guardado. Puedes conectarlo otra vez cuando quieras.' });
   if (r.response !== 0) return false;
@@ -1078,6 +1149,9 @@ ipcMain.handle('chatgpt-modelos', async () => {
 // Avisa de correos nuevos: uno por uno (máximo 3) o agrupados si son muchos.
 async function avisarCorreos(cuenta, mensajes) {
   const servicio = cuenta.tipo === 'gmail' ? 'Gmail' : 'Hotmail';
+  const silenciados = (config().correo.remitentesSilenciados || []).map(s => s.toLocaleLowerCase());
+  mensajes = mensajes.filter(m => !silenciados.some(s => String(m.de || '').toLocaleLowerCase().includes(s)));
+  if (!mensajes.length) return;
   if (mensajes.length > 3) {
     const remitentes = [...new Set(mensajes.map(m => m.de))].slice(0, 3).join(', ');
     entregarAviso({ tipo: 'correo', persistente: false, texto: `📧 ${mensajes.length} correos nuevos en ${servicio}, de ${remitentes}…` });
@@ -1119,9 +1193,10 @@ ipcMain.handle('correo-quitar', async (_e, id) => {
   await correo.quitarCuenta(id);
   return true;
 });
-ipcMain.handle('correo-opciones', (_e, { soloImportantes, resumenIA }) => {
+ipcMain.handle('correo-opciones', (_e, { soloImportantes, resumenIA, remitentesSilenciados }) => {
   if (typeof soloImportantes === 'boolean') config().correo.soloImportantes = soloImportantes;
   if (typeof resumenIA === 'boolean') config().correo.resumenIA = resumenIA;
+  if (Array.isArray(remitentesSilenciados)) config().correo.remitentesSilenciados = [...new Set(remitentesSilenciados.map(s => String(s).trim().toLocaleLowerCase()).filter(s => s && s.length <= 160))].slice(0, 100);
   datos.guardar();
   enviarEstadoAjustes();
   return true;

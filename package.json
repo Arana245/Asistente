@@ -1,7 +1,7 @@
 {
   "name": "asistente-escritorio",
   "productName": "Asistente",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Asistente de escritorio con personajes",
   "author": "Asistente",
   "main": "src/main.js",

@@ -388,7 +388,27 @@ function pintarRutina() {
     $('#decoraciones').checked = estado.decoraciones !== false;
   }
   $('#clima-actual').textContent = estado.clima?.configurado ? '📍 Ciudad: ' + estado.clima.ciudad : 'Todavía no elegiste tu ciudad.';
+  const listaRutinas = $('#lista-rutinas-personalizadas');
+  if (listaRutinas) {
+    listaRutinas.innerHTML = '';
+    for (const r of estado.rutinasPersonalizadas || []) {
+      const li = document.createElement('li');
+      const texto = document.createElement('span');
+      texto.className = 'texto';
+      texto.textContent = `${r.hora} · ${r.nombre}`;
+      const borrar = document.createElement('button');
+      borrar.className = 'peligro'; borrar.textContent = 'Quitar';
+      borrar.onclick = () => api.rutinaPersonalizadaBorrar(r.id);
+      li.append(texto, borrar); listaRutinas.appendChild(li);
+    }
+  }
 }
+$('#form-rutina-personalizada').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  await api.rutinaPersonalizadaGuardar({ nombre: $('#rp-nombre').value, hora: $('#rp-hora').value, accion: $('#rp-accion').value });
+  $('#rp-nombre').value = '';
+  document.activeElement?.blur();
+});
 $('#resumen-guardar').addEventListener('click', async () => {
   await api.rutinaGuardar({ resumenManana: { activo: $('#resumen-activo').checked, hora: $('#resumen-hora').value } });
   document.activeElement?.blur();
@@ -550,6 +570,11 @@ $('#cal-ms-cancelar').addEventListener('click', () => api.calendarioCancelar('mi
 $('#cal-google-quitar').addEventListener('click', () => api.calendarioDesconectar('google'));
 $('#cal-ms-quitar').addEventListener('click', () => api.calendarioDesconectar('microsoft'));
 $('#cal-actualizar').addEventListener('click', async () => { $('#cal-actualizado').textContent = 'Actualizando…'; const r = await api.calendarioActualizar(); $('#cal-actualizado').textContent = r.ok ? 'Eventos actualizados.' : r.error; });
+$('#reunion-preparar').addEventListener('click', async () => {
+  $('#cal-actualizado').textContent = 'Reuniendo agenda, correos y notas…';
+  const r = await api.prepararReunion();
+  $('#cal-actualizado').textContent = r.ok ? 'Preparación enviada al asistente.' : r.error;
+});
 
 function pintarCorreo() {
   const c = estado.correo;
@@ -568,6 +593,7 @@ function pintarCorreo() {
   }
   $('#c-importantes').checked = c.soloImportantes;
   $('#c-resumen').checked = c.resumenIA;
+  if (document.activeElement !== $('#c-silenciados')) $('#c-silenciados').value = (c.remitentesSilenciados || []).join('\n');
   if (!$('#outlook-id').value) $('#outlook-id').value = c.outlookClientId || '';
   $('#login-outlook').hidden = !c.loginOutlook;
   if (c.loginOutlook) {
@@ -579,6 +605,11 @@ function pintarCorreo() {
 
 $('#c-importantes').addEventListener('change', (e) => api.correoOpciones({ soloImportantes: e.target.checked }));
 $('#c-resumen').addEventListener('change', (e) => api.correoOpciones({ resumenIA: e.target.checked }));
+$('#c-silenciados-guardar').addEventListener('click', async () => {
+  const remitentesSilenciados = $('#c-silenciados').value.split(/[\n,;]+/).map(s => s.trim()).filter(Boolean);
+  await api.correoOpciones({ remitentesSilenciados });
+  $('#c-silenciados').blur();
+});
 
 $('#form-gmail').addEventListener('submit', async (e) => {
   e.preventDefault();

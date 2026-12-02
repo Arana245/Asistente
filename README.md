@@ -34,6 +34,7 @@ Pídeselo con tus palabras:
 
 - **Recordatorios:** “recuérdame en 20 minutos sacar la ropa”, “recuérdame mañana a las 9 llamar al doctor”, y repetidos: “cada lunes a las 8”, “de lunes a viernes a las 7”, “el 15 de cada mes”. A la hora, el personaje camina hacia ti y sale una notificación de Windows.
 - **Agenda:** “¿qué tengo hoy?”, “¿a qué hora es mi cita del jueves?” (calendarios conectados).
+- **Preparar reuniones:** en Ajustes → Calendario, reúne la próxima cita, su lugar y las notas/correos recientes relacionados con el título.
 - **Clima:** “¿va a llover hoy?”, “¿cómo estará el fin de semana?”. Avisos opcionales de lluvia próxima o mucho calor (Ajustes → Rutina y clima).
 - **Resumen de la mañana:** la primera vez que usas la PC cada día te saluda con tus eventos, pendientes, recordatorios, clima y correos sin leer. Los lunes incluye cómo te fue la semana.
 - **Música y volumen:** “pausa la música”, “siguiente canción”, “sube el volumen”.
@@ -46,11 +47,14 @@ Pídeselo con tus palabras:
 - **Ver tu pantalla:** “¿qué significa este error?”.
 - **Calendario (Google y Outlook):** consulta eventos de los próximos 7 días y recibe avisos hasta 10 minutos antes. Solo lectura; requiere conectar cada cuenta.
 - **Correo (Gmail y Hotmail):** avisa cuando llega un correo nuevo (por defecto solo los importantes) y responde a “¿tengo correos nuevos?”. Solo lee: nunca envía, borra ni marca como leído. Se configura en Ajustes → Correo (Gmail con contraseña de aplicación; Hotmail con inicio de sesión de Microsoft, de solo lectura). Opcionalmente resume cada correo con IA.
+- **Filtros de correo:** en Ajustes → Correo puedes silenciar remitentes o dominios, uno por línea.
 - **Memoria:** recuerda lo que le cuentas de ti (nombre, gustos…) aunque cierres la app. Se ve y se edita en Ajustes → Memoria.
 
 Además:
 
 - **Comandos rápidos:** `Ctrl + Shift + K` abre un panel para chat, tareas, correo, calendario, Pomodoro, aplicaciones, sitios, notas y recordatorios.
+- **Atajo de voz:** `Ctrl + Shift + M` empieza o detiene el dictado del chat. El micrófono solo se activa al pulsarlo.
+- **Rutinas diarias:** en Ajustes → Rutina y clima puedes programar a una hora mostrar el resumen, iniciar un Pomodoro o abrir el chat.
 - **Centro de avisos:** conserva los avisos recientes; puedes marcarlos como leídos o posponerlos 10 minutos.
 - **Horario de descanso:** configura horas diarias para ocultar los personajes y posponer avisos hasta que termine el descanso.
 
