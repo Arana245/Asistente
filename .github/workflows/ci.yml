@@ -1,0 +1,29 @@
+# Revisa cada cambio: sintaxis de todos los archivos y pruebas automáticas.
+name: Pruebas
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  pruebas:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Instalar dependencias
+        run: npm ci
+      - name: Revisar sintaxis
+        shell: bash
+        run: for f in src/*.js nativo/*.js tests/*.js; do node --check "$f"; done
+      - name: Compilar el ayudante nativo
+        run: node nativo/compilar.js
+      - name: Pruebas
+        run: npm test
