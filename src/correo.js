@@ -38,9 +38,12 @@ function estadoPublico() {
 }
 
 // Convierte un correo (de cualquier proveedor) a un formato común.
-const formato = (cuenta, de, asunto, fecha, texto) => ({
+// remitente: { name, address } (se guarda también la dirección para los filtros).
+const formato = (cuenta, remitente, asunto, fecha, texto) => ({
   cuenta: cuenta.direccion, tipo: cuenta.tipo,
-  de: de || 'Remitente desconocido', asunto: asunto || '(sin asunto)',
+  de: remitente?.name || remitente?.address || 'Remitente desconocido',
+  deDireccion: String(remitente?.address || '').toLowerCase(),
+  asunto: asunto || '(sin asunto)',
   fecha: fecha ? new Date(fecha).getTime() : Date.now(),
   texto: String(texto || '').replace(/\s+/g, ' ').trim().slice(0, 3000),
 });
@@ -110,7 +113,7 @@ class ConexionGmail {
       let texto = '';
       try { texto = (await simpleParser(m.source)).text || ''; } catch { /* sin cuerpo legible */ }
       const remitente = m.envelope?.from?.[0];
-      salida.push(formato(this.cuenta, remitente ? (remitente.name || remitente.address) : '', m.envelope?.subject, m.envelope?.date, texto));
+      salida.push(formato(this.cuenta, remitente, m.envelope?.subject, m.envelope?.date, texto));
     }
     return salida;
   }
@@ -207,8 +210,7 @@ class ConexionOutlook {
   async cerrar() { clearTimeout(this.temporizador); this.temporizador = null; }
 
   convertir(m) {
-    const de = m.from?.emailAddress;
-    return formato(this.cuenta, de ? (de.name || de.address) : '', m.subject, m.receivedDateTime, m.bodyPreview);
+    return formato(this.cuenta, m.from?.emailAddress, m.subject, m.receivedDateTime, m.bodyPreview);
   }
 
   async revisarNuevos() {

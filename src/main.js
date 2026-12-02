@@ -1150,7 +1150,13 @@ ipcMain.handle('chatgpt-modelos', async () => {
 async function avisarCorreos(cuenta, mensajes) {
   const servicio = cuenta.tipo === 'gmail' ? 'Gmail' : 'Hotmail';
   const silenciados = (config().correo.remitentesSilenciados || []).map(s => s.toLocaleLowerCase());
-  mensajes = mensajes.filter(m => !silenciados.some(s => String(m.de || '').toLocaleLowerCase().includes(s)));
+  // Se compara con el nombre y con la dirección del remitente (un correo
+  // completo o un dominio, p. ej. "promociones.ejemplo.com").
+  const silenciado = (m) => {
+    const nombre = String(m.de || '').toLocaleLowerCase(), dir = String(m.deDireccion || '');
+    return silenciados.some(s => dir === s || dir.endsWith('@' + s) || dir.endsWith('.' + s) || (s.length > 3 && nombre.includes(s)));
+  };
+  mensajes = mensajes.filter(m => !silenciado(m));
   if (!mensajes.length) return;
   if (mensajes.length > 3) {
     const remitentes = [...new Set(mensajes.map(m => m.de))].slice(0, 3).join(', ');
