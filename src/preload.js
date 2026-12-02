@@ -1,0 +1,71 @@
+// Puente seguro entre las páginas y el proceso principal.
+const { contextBridge, ipcRenderer } = require('electron');
+
+const escuchar = (canal) => (fn) => {
+  const h = (_e, dato) => fn(dato);
+  ipcRenderer.on(canal, h);
+  return () => ipcRenderer.removeListener(canal, h);
+};
+const invocar = (canal) => (dato) => ipcRenderer.invoke(canal, dato);
+const enviar = (canal) => (dato) => ipcRenderer.send(canal, dato);
+
+contextBridge.exposeInMainWorld('asistente', {
+  // estado
+  obtenerEstado: invocar('obtener-estado'),
+  alCambiarEstado: escuchar('estado'),
+
+  // ventana del personaje
+  ignorarMouse: enviar('ignorar-mouse'),
+  moverVentana: (dx, dy) => ipcRenderer.send('mover-ventana', { dx, dy }),
+  chatVisible: invocar('chat-visible'),
+  enfocar: enviar('enfocar'),
+  menuContextual: enviar('menu-contextual'),
+  abrirAjustes: enviar('abrir-ajustes'),
+  abrirEnlace: enviar('abrir-enlace'),
+  obtenerLimites: invocar('obtener-limites'),
+  leerPortapapeles: invocar('leer-portapapeles'),
+  capturarPantalla: invocar('capturar-pantalla'),
+  detenerPomodoro: enviar('pomodoro-detener'),
+  alAbrirChat: escuchar('abrir-chat'),
+  alCursor: escuchar('cursor'),
+  alDormir: escuchar('dormir'),
+  alAviso: escuchar('aviso'),
+  alPomodoro: escuchar('pomodoro'),
+  alDecir: escuchar('decir'),
+  alChatBorrado: escuchar('chat-borrado'),
+
+  // chat
+  enviar: invocar('chat-enviar'),
+  historial: invocar('historial'),
+  cancelar: enviar('chat-cancelar'),
+  reiniciarChat: enviar('chat-reiniciar'),
+  alTexto: escuchar('chat-delta'),
+  alExpresion: escuchar('chat-expresion'),
+  alHerramienta: escuchar('chat-herramienta'),
+
+  // ajustes
+  agregarPersonaje: invocar('agregar-personaje'),
+  agregarExpresion: invocar('agregar-expresion'),
+  quitarExpresion: invocar('quitar-expresion'),
+  editarPersonaje: invocar('editar-personaje'),
+  eliminarPersonaje: invocar('eliminar-personaje'),
+  mostrarPersonaje: invocar('mostrar-personaje'),
+  guardarAjustes: invocar('guardar-ajustes'),
+  probarIA: invocar('probar-ia'),
+  memoriaAgregar: invocar('memoria-agregar'),
+  memoriaBorrar: invocar('memoria-borrar'),
+  notaAgregar: invocar('nota-agregar'),
+  notaMarcar: invocar('nota-marcar'),
+  notaBorrar: invocar('nota-borrar'),
+  recordatorioCancelar: invocar('recordatorio-cancelar'),
+  conversacionesBorrar: invocar('conversaciones-borrar'),
+  platicaAhora: invocar('platica-ahora'),
+  modelosOpenAI: invocar('openai-modelos'),
+  correoAgregarGmail: invocar('correo-agregar-gmail'),
+  correoIniciarOutlook: invocar('correo-iniciar-outlook'),
+  correoCancelarOutlook: invocar('correo-cancelar-outlook'),
+  correoQuitar: invocar('correo-quitar'),
+  correoOpciones: invocar('correo-opciones'),
+  alCorreoError: escuchar('correo-error'),
+  alIrA: escuchar('ir-a'),
+});

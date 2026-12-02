@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'wasm-unsafe-eval' blob:; worker-src 'self' blob:; connect-src 'self' https: blob: data:">
+  <title>Asistente</title>
+  <link rel="stylesheet" href="personaje.css">
+</head>
+<body>
+  <div id="raiz">
+    <section id="chat" class="interactivo" aria-label="Chat" hidden>
+      <header>
+        <div class="titulo">
+          <span class="punto"></span>
+          <strong id="chat-nombre">Asistente</strong>
+        </div>
+        <div class="acciones">
+          <button id="btn-nuevo" title="Nueva conversación">↺</button>
+          <button id="btn-ajustes" title="Ajustes">⚙</button>
+          <button id="btn-cerrar" title="Cerrar (Esc)">✕</button>
+        </div>
+      </header>
+      <div id="mensajes" role="log" aria-live="polite"></div>
+      <div id="sugerencia" hidden>
+        <div class="sug-texto">📋 <span id="sug-vista"></span></div>
+        <div class="sug-acciones">
+          <button data-accion="Resume este texto.">Resumir</button>
+          <button data-accion="Traduce este texto (al español si está en otro idioma, o al inglés si está en español).">Traducir</button>
+          <button data-accion="Corrige la ortografía y la redacción de este texto. Devuelve solo el texto corregido.">Corregir</button>
+          <button data-accion="Explícame este texto de forma sencilla.">Explicar</button>
+          <button class="cerrar-sug" title="Ignorar">✕</button>
+        </div>
+      </div>
+      <div id="adjuntos"></div>
+      <form id="formulario">
+        <div class="herramientas-chat">
+          <button type="button" id="btn-portapapeles" title="Adjuntar lo que copiaste">📋</button>
+          <button type="button" id="btn-pantalla" title="Adjuntar una captura de tu pantalla">📷</button>
+          <button type="button" id="btn-voz" title="Dictar por voz">🎤</button>
+        </div>
+        <textarea id="entrada" rows="1" placeholder="Escribe un mensaje…" autocomplete="off"></textarea>
+        <button id="btn-enviar" type="submit" title="Enviar (Enter)">➤</button>
+      </form>
+    </section>
+
+    <section id="escena">
+      <div id="pomodoro" class="interactivo" title="Clic para detener el Pomodoro" hidden></div>
+      <div id="globo" class="interactivo" hidden><span id="globo-texto"></span><button id="globo-ok" hidden>Entendido</button></div>
+      <div id="zzz" hidden><span>z</span><span>z</span><span>z</span></div>
+      <div id="sombra"></div>
+      <div id="figura">
+        <div id="giro">
+          <canvas id="lienzo"></canvas>
+          <img id="imagen" alt="" draggable="false">
+        </div>
+      </div>
+    </section>
+  </div>
+  <script src="animacion.js"></script>
+  <script src="voz.js"></script>
+  <script src="personaje.js"></script>
+</body>
+</html>

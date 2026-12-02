@@ -1,0 +1,6 @@
+node_modules/
+dist/
+
+# Fotos de personajes: no se publican
+personajes-iniciales/*
+!personajes-iniciales/LEEME.md

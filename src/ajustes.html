@@ -1,0 +1,284 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'">
+  <title>Ajustes del asistente</title>
+  <link rel="stylesheet" href="ajustes.css">
+</head>
+<body>
+  <nav>
+    <h1>Asistente</h1>
+    <button data-seccion="personajes" class="activo">Personajes</button>
+    <button data-seccion="ia">Inteligencia</button>
+    <button data-seccion="memoria">Memoria</button>
+    <button data-seccion="notas">Notas y recordatorios</button>
+    <button data-seccion="correo">Correo</button>
+    <button data-seccion="bienestar">Bienestar y Pomodoro</button>
+    <button data-seccion="voz">Voz</button>
+    <button data-seccion="general">General</button>
+  </nav>
+
+  <main>
+    <!-- Personajes -->
+    <section id="personajes" class="seccion activa">
+      <div class="encabezado">
+        <div>
+          <h2>Personajes</h2>
+          <p class="ayuda">Usa imágenes PNG con fondo transparente. El espacio vacío alrededor se recorta solo. Puedes tener varios personajes en pantalla a la vez.</p>
+        </div>
+        <button id="btn-agregar" class="primario">+ Agregar personaje</button>
+      </div>
+      <div id="lista-personajes" class="rejilla"></div>
+
+      <div id="editor" class="tarjeta" hidden>
+        <div class="editor-fila">
+          <img id="editor-img" alt="">
+          <div class="editor-campos">
+            <label class="casilla"><input type="checkbox" id="editor-visible"> Mostrar en pantalla</label>
+            <label>Nombre
+              <input id="editor-nombre" maxlength="40">
+            </label>
+            <label>Personalidad
+              <textarea id="editor-personalidad" rows="4" maxlength="1500" placeholder="Ej.: Alegre y motivadora, le encanta el ejercicio y habla con frases cortas y emojis."></textarea>
+            </label>
+            <p id="editor-aviso" class="aviso" hidden>Esta imagen no tiene fondo transparente, así que se verá con su fondo. Para un mejor efecto, quita el fondo (por ejemplo con la app Fotos de Windows) y agrégala de nuevo.</p>
+            <div class="botones">
+              <button id="editor-guardar" class="primario">Guardar cambios</button>
+              <button id="editor-eliminar" class="peligro">Eliminar</button>
+            </div>
+          </div>
+        </div>
+        <div>
+          <h3>Expresiones</h3>
+          <p class="ayuda">Sube otras fotos del mismo personaje y cambiará de cara según lo que diga. Las que no subas usan la foto principal.</p>
+          <div id="expresiones" class="rejilla-expresiones"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Inteligencia -->
+    <section id="ia" class="seccion">
+      <h2>Inteligencia</h2>
+      <p class="ayuda">Elige quién responde en el chat.</p>
+      <div class="opciones-proveedor">
+        <label class="opcion">
+          <input type="radio" name="proveedor" value="claude">
+          <span><strong>Claude (en la nube)</strong>
+            <small>La mejor calidad y todas las funciones (ver la pantalla, herramientas). Necesita internet y una clave de API de Anthropic (cobro por uso).</small></span>
+        </label>
+        <label class="opcion">
+          <input type="radio" name="proveedor" value="openai">
+          <span><strong>OpenAI (en la nube)</strong>
+            <small>Modelos GPT de OpenAI con todas las funciones. Necesita una clave de API de OpenAI (cobro por uso, aparte de ChatGPT Plus).</small></span>
+        </label>
+        <label class="opcion">
+          <input type="radio" name="proveedor" value="ollama">
+          <span><strong>Ollama (local, gratis)</strong>
+            <small>Corre en tu PC con tu RTX 3050. Privado y sin costo, pero menos capaz. Las herramientas dependen del modelo.</small></span>
+        </label>
+      </div>
+      <div id="config-claude" class="tarjeta">
+        <label>Clave de API de Anthropic
+          <input id="api-key" type="password" placeholder="sk-ant-…" autocomplete="off">
+        </label>
+        <p class="ayuda" id="estado-key"></p>
+        <p class="ayuda">Consigue una en <a href="#" data-url="https://console.anthropic.com/settings/keys">console.anthropic.com</a>. Se guarda cifrada con tu cuenta de Windows.</p>
+        <label>Modelo
+          <select id="modelo-claude">
+            <option value="claude-opus-5-5">Claude Opus 5.5 (más inteligente)</option>
+            <option value="claude-sonnet-5-5">Claude Sonnet 5.5 (equilibrado)</option>
+            <option value="claude-haiku-5-5">Claude Haiku 5.5 (más rápido y barato)</option>
+          </select>
+        </label>
+      </div>
+      <div id="config-openai" class="tarjeta">
+        <label>Clave de API de OpenAI
+          <input id="clave-openai" type="password" placeholder="sk-…" autocomplete="off">
+        </label>
+        <p class="ayuda" id="estado-clave-openai"></p>
+        <p class="ayuda">Consigue una en <a href="#" data-url="https://platform.openai.com/api-keys">platform.openai.com</a>. Es distinta de tu suscripción de ChatGPT: se paga por uso, con saldo que recargas. Se guarda cifrada con tu cuenta de Windows.</p>
+        <label>Modelo
+          <input id="modelo-openai" list="lista-modelos-openai" placeholder="gpt-5-mini" autocomplete="off">
+          <datalist id="lista-modelos-openai"></datalist>
+        </label>
+        <div class="botones"><button id="cargar-modelos-openai" type="button">Ver los modelos de mi cuenta</button><span id="resultado-modelos" class="resultado"></span></div>
+        <p class="ayuda">Los modelos “mini” son mucho más baratos y suficientes para el día a día. Para ver tu pantalla, el modelo debe aceptar imágenes.</p>
+      </div>
+      <div id="config-ollama" class="tarjeta">
+        <label>Modelo de Ollama
+          <input id="modelo-ollama" placeholder="llama3.2">
+        </label>
+        <p class="ayuda">Con 6 GB de video van bien modelos de 3 a 8 mil millones de parámetros. Para herramientas, <code>llama3.2</code> o <code>qwen2.5:7b</code>; para ver la pantalla, <code>gemma3:4b</code>. Instala <a href="#" data-url="https://ollama.com/download">Ollama</a> y ejecuta <code>ollama pull llama3.2</code>.</p>
+        <label>Dirección de Ollama
+          <input id="url-ollama" placeholder="http://localhost:11434">
+        </label>
+      </div>
+      <div class="botones">
+        <button id="guardar-ia" class="primario">Guardar</button>
+        <button id="probar-ia">Probar conexión</button>
+        <span id="resultado-ia" class="resultado"></span>
+      </div>
+    </section>
+
+    <!-- Memoria -->
+    <section id="memoria" class="seccion">
+      <h2>Memoria</h2>
+      <p class="ayuda">Lo que tus personajes recuerdan de ti. Lo aprenden solos al platicar, o puedes agregarlo aquí. Todos los personajes comparten esta memoria.</p>
+      <form id="form-memoria" class="fila-agregar">
+        <input id="nuevo-dato" placeholder="Ej.: Me llamo Laura y doy clases de inglés" maxlength="300">
+        <button class="primario">Agregar</button>
+      </form>
+      <ul id="lista-memoria" class="lista"></ul>
+      <div class="tarjeta">
+        <strong>Conversaciones</strong>
+        <p class="ayuda">Cada personaje guarda su conversación para continuarla al reabrir la app.</p>
+        <div><button id="borrar-conversaciones" class="peligro">Borrar todas las conversaciones</button></div>
+      </div>
+    </section>
+
+    <!-- Notas y recordatorios -->
+    <section id="notas" class="seccion">
+      <h2>Notas y pendientes</h2>
+      <p class="ayuda">También puedes pedírselo en el chat: <i>“anota que…”</i>, <i>“¿qué tengo pendiente?”</i>.</p>
+      <form id="form-nota" class="fila-agregar">
+        <input id="nueva-nota" placeholder="Escribe una nota o un pendiente" maxlength="1000">
+        <select id="tipo-nota"><option value="pendiente">Pendiente</option><option value="nota">Nota</option></select>
+        <button class="primario">Agregar</button>
+      </form>
+      <ul id="lista-notas" class="lista"></ul>
+
+      <h2 class="separado">Recordatorios</h2>
+      <p class="ayuda">Créalos desde el chat: <i>“recuérdame en 20 minutos…”</i> o <i>“recuérdame mañana a las 9 llamar a…”</i>. Cuando llega la hora, el personaje camina hacia ti y también sale una notificación de Windows.</p>
+      <ul id="lista-recordatorios" class="lista"></ul>
+    </section>
+
+    <!-- Correo -->
+    <section id="correo" class="seccion">
+      <h2>Correo</h2>
+      <p class="ayuda">El asistente te avisa cuando llega un correo nuevo, y en el chat puedes preguntarle <i>“¿tengo correos nuevos?”</i>. Solo lee: nunca envía, borra ni marca correos como leídos.</p>
+
+      <ul id="lista-cuentas" class="lista"></ul>
+
+      <div class="tarjeta">
+        <label class="casilla"><input type="checkbox" id="c-importantes"> Avisar solo de correos importantes (bandeja Principal en Gmail, Prioritarios en Hotmail)</label>
+        <label class="casilla"><input type="checkbox" id="c-resumen"> Resumir cada correo con IA y marcar los urgentes</label>
+        <p class="ayuda">Con Claude, el texto de cada correo nuevo se envía a Anthropic para resumirlo (cuesta una fracción de centavo). Con Ollama, el resumen se hace en tu PC. Sin esta opción solo ves remitente y asunto.</p>
+      </div>
+
+      <h3 class="separado">Agregar Gmail</h3>
+      <div class="tarjeta">
+        <ol class="pasos">
+          <li>Activa la <a href="#" data-url="https://myaccount.google.com/signinoptions/twosv">verificación en dos pasos</a> de tu cuenta de Google (si no la tienes).</li>
+          <li>Crea una <a href="#" data-url="https://myaccount.google.com/apppasswords">contraseña de aplicación</a> con el nombre “Asistente”. Google te mostrará 16 letras.</li>
+          <li>Escribe aquí tu correo y esas 16 letras. Se guardan cifradas con tu cuenta de Windows.</li>
+        </ol>
+        <form id="form-gmail" class="fila-agregar">
+          <input id="gmail-dir" placeholder="tucorreo@gmail.com" autocomplete="off">
+          <input id="gmail-clave" type="password" placeholder="Contraseña de aplicación" autocomplete="off">
+          <button class="primario">Conectar</button>
+        </form>
+        <span id="resultado-gmail" class="resultado"></span>
+      </div>
+
+      <h3 class="separado">Agregar Hotmail / Outlook</h3>
+      <div class="tarjeta">
+        <div class="aviso">
+          <b>La forma más fácil: reenvía tu Hotmail a tu Gmail.</b> En <a href="#" data-url="https://outlook.live.com/mail/0/options/mail/forwarding">outlook.live.com → Configuración → Correo → Reenvío</a>, activa el reenvío a tu Gmail y marca “Conservar una copia”. Luego conecta solo Gmail (arriba) y el asistente te avisará de ambos.
+        </div>
+        <p class="ayuda">Si prefieres conectar Hotmail directamente, Microsoft pide que el asistente esté registrado a tu nombre dentro de un directorio de Azure. Para eso necesitas una cuenta gratuita de Azure (pide teléfono y tarjeta para verificar tu identidad, sin cobrarte por esto). Se hace una sola vez:</p>
+        <ol class="pasos">
+          <li>Crea tu <a href="#" data-url="https://azure.microsoft.com/free">cuenta gratuita de Azure</a> con tu Hotmail. Después entra a <a href="#" data-url="https://portal.azure.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade">Registros de aplicaciones</a>.</li>
+          <li>Pulsa <b>Nuevo registro</b>. Nombre: <i>Asistente de escritorio</i>. Tipos de cuenta: <b>Solo cuentas personales de Microsoft</b> (o “cuentas de cualquier directorio y cuentas personales”). Deja vacía la URI de redirección y pulsa <b>Registrar</b>.</li>
+          <li>En <b>Autenticación</b>, activa <b>Permitir flujos de clientes públicos</b> y guarda.</li>
+          <li>Copia el <b>Id. de aplicación (cliente)</b> de la página <b>Información general</b> y pégalo aquí.</li>
+        </ol>
+        <form id="form-outlook" class="fila-agregar">
+          <input id="outlook-id" placeholder="Id. de aplicación (cliente), ej.: 1a2b3c4d-…" autocomplete="off">
+          <button class="primario">Iniciar sesión con Microsoft</button>
+        </form>
+        <div id="login-outlook" class="codigo-login" hidden>
+          <p>Se abrió la página de Microsoft en tu navegador. Escribe este código y entra con tu cuenta de Hotmail:</p>
+          <div class="codigo" id="codigo-outlook"></div>
+          <div class="botones"><button id="abrir-login-outlook">Abrir la página otra vez</button><button id="cancelar-outlook">Cancelar</button></div>
+          <p class="ayuda">El asistente solo pide permiso de <b>lectura</b> de correo.</p>
+        </div>
+        <span id="resultado-outlook" class="resultado"></span>
+      </div>
+    </section>
+
+    <!-- Bienestar -->
+    <section id="bienestar" class="seccion">
+      <h2>Bienestar</h2>
+      <p class="ayuda">Avisos suaves mientras usas la PC. No aparecen si llevas más de 5 minutos sin usarla.</p>
+      <div class="tarjeta">
+        <div class="fila-bienestar"><label class="casilla"><input type="checkbox" id="b-agua"> 💧 Tomar agua cada</label><input type="number" id="b-agua-min" min="5" max="240"> min</div>
+        <div class="fila-bienestar"><label class="casilla"><input type="checkbox" id="b-estirar"> 🙆 Estirarte cada</label><input type="number" id="b-estirar-min" min="5" max="240"> min</div>
+        <div class="fila-bienestar"><label class="casilla"><input type="checkbox" id="b-vista"> 👀 Descansar la vista cada</label><input type="number" id="b-vista-min" min="5" max="240"> min</div>
+      </div>
+
+      <h2 class="separado">Pomodoro</h2>
+      <p class="ayuda">Inícialo desde el menú del personaje o pidiéndolo en el chat. Verás el tiempo restante sobre el personaje.</p>
+      <div class="tarjeta">
+        <div class="fila-bienestar"><span>Trabajo</span><input type="number" id="p-trabajo" min="1" max="180"> min</div>
+        <div class="fila-bienestar"><span>Descanso</span><input type="number" id="p-descanso" min="1" max="60"> min</div>
+      </div>
+
+      <h2 class="separado">Entre personajes</h2>
+      <div class="tarjeta">
+        <label class="casilla"><input type="checkbox" id="platicar"> Si hay dos o más personajes en pantalla, que platiquen entre ellos de vez en cuando</label>
+        <div><button id="platicar-ahora">Hacer que platiquen ahora</button></div>
+        <p class="ayuda">Cada plática usa la IA elegida (con Claude cuesta una fracción de centavo).</p>
+      </div>
+      <div class="botones"><button id="guardar-bienestar" class="primario">Guardar</button><span id="resultado-bienestar" class="resultado"></span></div>
+    </section>
+
+    <!-- Voz -->
+    <section id="voz" class="seccion">
+      <h2>Dictado por voz</h2>
+      <p class="ayuda">Pulsa 🎤 en el chat, habla y vuelve a pulsarlo. La voz se convierte en texto en tu propia PC (con Whisper, usando tu tarjeta de video): no se envía audio a internet. El modelo se descarga una sola vez.</p>
+      <div class="tarjeta">
+        <label>Precisión
+          <select id="modelo-voz">
+            <option value="base">Rápida (descarga de ~150 MB)</option>
+            <option value="small">Precisa (descarga de ~500 MB, un poco más lenta)</option>
+          </select>
+        </label>
+      </div>
+    </section>
+
+    <!-- General -->
+    <section id="general" class="seccion">
+      <h2>General</h2>
+      <div class="tarjeta">
+        <label>Atajo para abrir el chat desde cualquier programa
+          <select id="atajo">
+            <option value="Control+Space">Ctrl + Espacio</option>
+            <option value="Control+Shift+Space">Ctrl + Shift + Espacio</option>
+            <option value="Control+Alt+A">Ctrl + Alt + A</option>
+            <option value="Alt+Shift+A">Alt + Shift + A</option>
+          </select>
+        </label>
+        <p class="ayuda" id="estado-atajo"></p>
+        <label>Tamaño de los personajes
+          <select id="tamano">
+            <option value="pequeno">Pequeño</option>
+            <option value="mediano">Mediano</option>
+            <option value="grande">Grande</option>
+            <option value="extragrande">Extra grande</option>
+            <option value="dobleextragrande">Doble extra grande</option>
+          </select>
+        </label>
+        <label class="casilla"><input type="checkbox" id="ahorro"> Modo ahorro de energía (animación mínima, sin caminar ni seguir el cursor)</label>
+        <label class="casilla"><input type="checkbox" id="pasear"> Dejar que caminen solos por la pantalla</label>
+        <label class="casilla"><input type="checkbox" id="siempre-encima"> Mantener siempre encima de las demás ventanas</label>
+        <label class="casilla"><input type="checkbox" id="saludos"> Mostrar mensajes de vez en cuando</label>
+        <label class="casilla"><input type="checkbox" id="inicio-windows"> Abrir al iniciar Windows</label>
+      </div>
+      <p class="ayuda">Consejos: arrastra al personaje para moverlo, haz clic para abrir el chat y clic derecho para ver el menú. También está en la bandeja del sistema, junto al reloj.</p>
+    </section>
+  </main>
+
+  <script src="ajustes.js"></script>
+</body>
+</html>

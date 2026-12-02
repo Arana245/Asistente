@@ -1,0 +1,367 @@
+// Configuración, personajes, memoria, notas, recordatorios y conversaciones.
+// Todo se guarda en %APPDATA%\asistente-escritorio.
+
+const { app, nativeImage, safeStorage } = require('electron');
+const path = require('path');
+const fs = require('fs');
+
+const DATOS = app.getPath('userData');
+const DIR_PERSONAJES = path.join(DATOS, 'personajes');
+const DIR_CONVERSACIONES = path.join(DATOS, 'conversaciones');
+const ARCHIVO_CONFIG = path.join(DATOS, 'config.json');
+const DIR_INICIALES = path.join(__dirname, '..', 'personajes-iniciales');
+
+const EXPRESIONES = [
+  { clave: 'alegria', nombre: 'Alegría' },
+  { clave: 'pensando', nombre: 'Pensando' },
+  { clave: 'sorpresa', nombre: 'Sorpresa' },
+  { clave: 'tristeza', nombre: 'Tristeza' },
+  { clave: 'saludo', nombre: 'Saludando' },
+];
+
+const POR_DEFECTO = {
+  proveedor: 'claude',
+  modeloClaude: 'claude-opus-5-5',
+  modeloOllama: 'llama3.2',
+  urlOllama: 'http://localhost:11434',
+  apiKeyCifrada: '',
+  modeloOpenAI: 'gpt-5-mini',
+  claveOpenAICifrada: '',
+  tamano: 'mediano',
+  siempreEncima: true,
+  saludosAleatorios: true,
+  pasear: true,
+  iniciarConWindows: false,
+  atajo: 'Control+Space',
+  enPantalla: [],
+  posiciones: {},
+  personajes: [],
+  memoria: [],
+  notas: [],
+  recordatorios: [],
+  bienestar: {
+    agua: { activo: false, minutos: 60 },
+    estirar: { activo: false, minutos: 50 },
+    vista: { activo: false, minutos: 20 },
+  },
+  platicarEntreEllos: true,
+  pomodoro: { trabajo: 25, descanso: 5 },
+  voz: { modelo: 'base' },
+  correo: {
+    cuentas: [],            // [{id, tipo: 'gmail'|'outlook', direccion, secretoCifrado}]
+    soloImportantes: true,  // Principal (Gmail) / Prioritarios (Outlook)
+    resumenIA: false,
+    outlookClientId: '',
+  },
+};
+
+let config = cargar();
+
+function cargar() {
+  let c;
+  try { c = JSON.parse(fs.readFileSync(ARCHIVO_CONFIG, 'utf8')); } catch { c = {}; }
+  c = { ...structuredClone(POR_DEFECTO), ...c };
+  c.bienestar = { ...structuredClone(POR_DEFECTO.bienestar), ...c.bienestar };
+  c.correo = { ...structuredClone(POR_DEFECTO.correo), ...c.correo };
+  // Migración desde la primera versión (un solo personaje activo).
+  if (c.personajeActivo && !c.enPantalla.length) c.enPantalla = [c.personajeActivo];
+  if (c.posicion && c.personajeActivo && !c.posiciones[c.personajeActivo]) c.posiciones[c.personajeActivo] = c.posicion;
+  delete c.personajeActivo; delete c.posicion;
+  for (const p of c.personajes) p.expresiones ||= {};
+  return c;
+}
+
+let temporizadorGuardar = null;
+function guardar(inmediato) {
+  clearTimeout(temporizadorGuardar);
+  const escribir = () => {
+    fs.mkdirSync(DATOS, { recursive: true });
+    const tmp = ARCHIVO_CONFIG + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify(config, null, 2));
+    fs.renameSync(tmp, ARCHIVO_CONFIG);
+  };
+  if (inmediato) escribir(); else temporizadorGuardar = setTimeout(escribir, 300);
+}
+
+const nuevoId = (prefijo) => prefijo + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+
+// ---------- Clave de API ----------
+
+function leerApiKey() {
+  if (config.apiKeyCifrada && safeStorage.isEncryptionAvailable()) {
+    try { return safeStorage.decryptString(Buffer.from(config.apiKeyCifrada, 'base64')); } catch { /* ignorar */ }
+  }
+  return process.env.ANTHROPIC_API_KEY || '';
+}
+function guardarApiKey(clave) {
+  if (!clave) { config.apiKeyCifrada = ''; return; }
+  if (!safeStorage.isEncryptionAvailable()) throw new Error('El cifrado de Windows no está disponible.');
+  config.apiKeyCifrada = safeStorage.encryptString(clave).toString('base64');
+}
+
+function leerClaveOpenAI() {
+  return descifrar(config.claveOpenAICifrada) || process.env.OPENAI_API_KEY || '';
+}
+function guardarClaveOpenAI(clave) {
+  config.claveOpenAICifrada = clave ? cifrar(clave) : '';
+}
+
+// Cifrado genérico (DPAPI de Windows, ligado a tu usuario) para credenciales.
+function cifrar(texto) {
+  if (!safeStorage.isEncryptionAvailable()) throw new Error('El cifrado de Windows no está disponible.');
+  return safeStorage.encryptString(texto).toString('base64');
+}
+function descifrar(b64) {
+  if (!b64) return '';
+  try { return safeStorage.decryptString(Buffer.from(b64, 'base64')); } catch { return ''; }
+}
+
+// ---------- Personajes ----------
+
+const buscarPersonaje = (id) => config.personajes.find(p => p.id === id) || null;
+
+// Recorta el espacio transparente y reduce la imagen a un alto razonable.
+function procesarImagen(rutaOrigen) {
+  let img = nativeImage.createFromPath(rutaOrigen);
+  if (img.isEmpty()) throw new Error('No se pudo leer la imagen. Usa PNG, JPG o WEBP.');
+  const { width, height } = img.getSize();
+  const bmp = img.toBitmap();
+  let minX = width, minY = height, maxX = -1, maxY = -1, transparentes = 0;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      if (bmp[(y * width + x) * 4 + 3] > 16) {
+        if (x < minX) minX = x; if (x > maxX) maxX = x;
+        if (y < minY) minY = y; if (y > maxY) maxY = y;
+      } else transparentes++;
+    }
+  }
+  const transparente = transparentes > width * height * 0.02;
+  if (maxX >= 0 && transparente) {
+    const m = Math.round(Math.max(width, height) * 0.01);
+    const x = Math.max(0, minX - m), y = Math.max(0, minY - m);
+    img = img.crop({ x, y, width: Math.min(width, maxX + m + 1) - x, height: Math.min(height, maxY + m + 1) - y });
+  }
+  if (img.getSize().height > 1000) img = img.resize({ height: 1000, quality: 'best' });
+  return { imagen: img, transparente };
+}
+
+function guardarImagen(rutaOrigen) {
+  fs.mkdirSync(DIR_PERSONAJES, { recursive: true });
+  const { imagen, transparente } = procesarImagen(rutaOrigen);
+  const archivo = nuevoId('i') + '.png';
+  fs.writeFileSync(path.join(DIR_PERSONAJES, archivo), imagen.toPNG());
+  return { archivo, transparente };
+}
+
+function borrarImagen(archivo) {
+  if (!archivo) return;
+  try { fs.unlinkSync(path.join(DIR_PERSONAJES, archivo)); } catch { /* ya no existe */ }
+}
+
+function agregarPersonaje(rutaOrigen, nombre) {
+  const { archivo, transparente } = guardarImagen(rutaOrigen);
+  const p = {
+    id: nuevoId('p'),
+    nombre: nombre || 'Personaje ' + (config.personajes.length + 1),
+    personalidad: 'Amable, alegre y servicial. Habla de forma cercana y natural.',
+    archivo, transparente, expresiones: {},
+  };
+  config.personajes.push(p);
+  if (!config.enPantalla.length) config.enPantalla = [p.id];
+  guardar();
+  return p;
+}
+
+function eliminarPersonaje(id) {
+  const p = buscarPersonaje(id);
+  if (!p) return;
+  borrarImagen(p.archivo);
+  Object.values(p.expresiones || {}).forEach(borrarImagen);
+  config.personajes = config.personajes.filter(x => x.id !== id);
+  config.enPantalla = config.enPantalla.filter(x => x !== id);
+  delete config.posiciones[id];
+  borrarConversacion(id);
+  if (!config.enPantalla.length && config.personajes[0]) config.enPantalla = [config.personajes[0].id];
+  guardar();
+}
+
+function sembrarIniciales() {
+  if (config.personajes.length || !fs.existsSync(DIR_INICIALES)) return;
+  fs.readdirSync(DIR_INICIALES).filter(f => /\.(png|jpe?g|webp)$/i.test(f)).sort().forEach((f, i) => {
+    try { agregarPersonaje(path.join(DIR_INICIALES, f), 'Personaje ' + (i + 1)); }
+    catch (e) { console.error('No se pudo importar', f, e); }
+  });
+}
+
+// URL interna (protocolo app://) de una imagen de personaje.
+function urlImagen(archivo) {
+  if (!archivo) return null;
+  let v = 0;
+  try { v = Math.round(fs.statSync(path.join(DIR_PERSONAJES, archivo)).mtimeMs); } catch { /* sin archivo */ }
+  return `app://local/personajes/${archivo}?v=${v}`;
+}
+
+function personajePublico(p) {
+  if (!p) return null;
+  const expresiones = {};
+  for (const [k, a] of Object.entries(p.expresiones || {})) expresiones[k] = urlImagen(a);
+  return { id: p.id, nombre: p.nombre, personalidad: p.personalidad, transparente: p.transparente, url: urlImagen(p.archivo), expresiones };
+}
+
+// ---------- Memoria (datos sobre el usuario) ----------
+
+function recordarDato(texto) {
+  const t = String(texto || '').trim().slice(0, 300);
+  if (!t) throw new Error('El dato está vacío.');
+  if (config.memoria.some(m => m.texto.toLowerCase() === t.toLowerCase())) return null;
+  const m = { id: nuevoId('m'), texto: t, fecha: Date.now() };
+  config.memoria.push(m);
+  if (config.memoria.length > 200) config.memoria.shift();
+  guardar();
+  return m;
+}
+function olvidarDato(id) {
+  const antes = config.memoria.length;
+  config.memoria = config.memoria.filter(m => m.id !== id);
+  guardar();
+  return config.memoria.length < antes;
+}
+
+// ---------- Notas y pendientes ----------
+
+function agregarNota(texto, tipo = 'nota') {
+  const t = String(texto || '').trim().slice(0, 1000);
+  if (!t) throw new Error('La nota está vacía.');
+  const n = { id: nuevoId('n'), texto: t, tipo: tipo === 'pendiente' ? 'pendiente' : 'nota', hecho: false, fecha: Date.now() };
+  config.notas.push(n);
+  guardar();
+  return n;
+}
+function marcarNota(id, hecho) {
+  const n = config.notas.find(x => x.id === id);
+  if (!n) return false;
+  n.hecho = !!hecho;
+  guardar();
+  return true;
+}
+function borrarNota(id) {
+  const antes = config.notas.length;
+  config.notas = config.notas.filter(n => n.id !== id);
+  guardar();
+  return config.notas.length < antes;
+}
+
+// ---------- Conversaciones ----------
+// Con los modelos actuales de Claude el historial debe crecer solo agregando
+// al final: no se editan mensajes anteriores ni el "system" a mitad de una
+// conversación. Al cargar del disco o al recortar, se quitan todos los
+// bloques de razonamiento (eso sí está permitido) para poder resumir y acortar.
+
+const conversaciones = new Map();
+const MAX_MENSAJES = 60;
+
+const rutaConversacion = (id) => path.join(DIR_CONVERSACIONES, id + '.json');
+
+function quitarRazonamiento(mensajes) {
+  const salida = [];
+  for (const m of mensajes) {
+    if (!Array.isArray(m.content)) { salida.push(m); continue; }
+    let content = m.content.filter(b => b.type !== 'thinking' && b.type !== 'redacted_thinking');
+    if (!content.length) content = [{ type: 'text', text: '…' }];
+    salida.push({ role: m.role, content });
+  }
+  return salida;
+}
+
+// Sustituye imágenes antiguas por un texto corto (ahorra espacio y tokens).
+function quitarImagenes(mensajes) {
+  return mensajes.map(m => {
+    if (!Array.isArray(m.content)) return m;
+    const content = m.content.map(b => {
+      if (b.type === 'image') return { type: 'text', text: '[imagen omitida]' };
+      if (b.type === 'tool_result' && Array.isArray(b.content)) {
+        return { ...b, content: b.content.map(c => c.type === 'image' ? { type: 'text', text: '[imagen omitida]' } : c) };
+      }
+      return b;
+    });
+    return { role: m.role, content };
+  });
+}
+
+function esTurnoDeUsuario(m) {
+  return m.role === 'user' && (typeof m.content === 'string' || !m.content.some(b => b.type === 'tool_result'));
+}
+
+function obtenerConversacion(id) {
+  if (conversaciones.has(id)) return conversaciones.get(id);
+  let conv = null;
+  try {
+    const d = JSON.parse(fs.readFileSync(rutaConversacion(id), 'utf8'));
+    conv = { sistema: d.sistema, mensajes: quitarRazonamiento(d.mensajes || []), personalidad: d.personalidad };
+  } catch { /* no hay */ }
+  if (conv) conversaciones.set(id, conv);
+  return conv;
+}
+
+function nuevaConversacion(id, sistema, personalidad) {
+  const conv = { sistema, mensajes: [], personalidad };
+  conversaciones.set(id, conv);
+  return conv;
+}
+
+// Si la conversación es muy larga, se quita el razonamiento y las imágenes
+// y se conservan los últimos turnos completos.
+function recortarSiHaceFalta(conv) {
+  if (conv.mensajes.length <= MAX_MENSAJES) return;
+  let m = quitarImagenes(quitarRazonamiento(conv.mensajes));
+  let inicio = m.length - 40;
+  while (inicio < m.length && !esTurnoDeUsuario(m[inicio])) inicio++;
+  conv.mensajes = m.slice(inicio);
+}
+
+function guardarConversacion(id) {
+  const conv = conversaciones.get(id);
+  if (!conv) return;
+  fs.mkdirSync(DIR_CONVERSACIONES, { recursive: true });
+  const datos = { sistema: conv.sistema, personalidad: conv.personalidad, mensajes: quitarImagenes(conv.mensajes), actualizado: Date.now() };
+  fs.writeFile(rutaConversacion(id), JSON.stringify(datos), () => {});
+}
+
+function borrarConversacion(id) {
+  conversaciones.delete(id);
+  try { fs.unlinkSync(rutaConversacion(id)); } catch { /* no había */ }
+}
+
+function borrarTodasLasConversaciones() {
+  conversaciones.clear();
+  try { fs.rmSync(DIR_CONVERSACIONES, { recursive: true, force: true }); } catch { /* nada */ }
+}
+
+// Texto visible de la conversación (para mostrarlo al reabrir el chat).
+function historialVisible(id) {
+  const conv = obtenerConversacion(id);
+  if (!conv) return [];
+  const salida = [];
+  for (const m of conv.mensajes) {
+    if (m.role === 'system') continue;
+    if (typeof m.content === 'string') { salida.push({ rol: m.role, texto: m.content }); continue; }
+    // Los bloques que empiezan con "<" son contexto añadido por la app
+    // (<contexto>, <portapapeles>), no lo que escribió el usuario.
+    const texto = m.content.filter(b => b.type === 'text' && !b.text.startsWith('<')).map(b => b.text).join('\n').trim();
+    if (!texto) continue;
+    if (m.role === 'user') salida.push({ rol: 'user', texto });
+    else salida.push({ rol: 'assistant', texto: texto.replace(/^\s*\[[a-zñ]+\]\s*/i, '') });
+  }
+  return salida.slice(-30);
+}
+
+module.exports = {
+  DATOS, DIR_PERSONAJES, EXPRESIONES,
+  get config() { return config; },
+  guardar, nuevoId,
+  leerApiKey, guardarApiKey, leerClaveOpenAI, guardarClaveOpenAI, cifrar, descifrar,
+  buscarPersonaje, agregarPersonaje, eliminarPersonaje, sembrarIniciales, guardarImagen, borrarImagen, personajePublico, urlImagen,
+  recordarDato, olvidarDato,
+  agregarNota, marcarNota, borrarNota,
+  obtenerConversacion, nuevaConversacion, recortarSiHaceFalta, guardarConversacion, borrarConversacion, borrarTodasLasConversaciones, historialVisible,
+};
