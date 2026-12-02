@@ -9,7 +9,7 @@
     "start": "electron .",
     "dist": "electron-builder --win"
   },
-  "license": "UNLICENSED",
+  "license": "MIT",
   "private": true,
   "devDependencies": {
     "electron": "^45.6.0",
@@ -33,6 +33,7 @@
       "src/**/*",
       "personajes-iniciales/**/*",
       "package.json",
+      "LICENSE",
       "!**/*.map",
       "!**/*.d.ts",
       "!node_modules/onnxruntime-node/**",

@@ -4,7 +4,7 @@
 // usarse para liberar memoria.
 
 (function () {
-  const INACTIVIDAD_MS = 3 * 60 * 1000;
+  const INACTIVIDAD_MS = 60 * 1000;
 
   class Dictado {
     constructor() {

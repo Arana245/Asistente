@@ -32,10 +32,15 @@ Pídeselo con tus palabras:
 - **Pomodoro:** “empieza un pomodoro”. Verás el tiempo sobre el personaje.
 - **Abrir cosas:** “abre Spotify”, “abre youtube.com”, “busca recetas de pasta”.
 - **Ver tu pantalla:** “¿qué significa este error?”.
+- **Calendario (Google y Outlook):** consulta eventos de los próximos 7 días y recibe avisos hasta 10 minutos antes. Solo lectura; requiere conectar cada cuenta.
 - **Correo (Gmail y Hotmail):** avisa cuando llega un correo nuevo (por defecto solo los importantes) y responde a “¿tengo correos nuevos?”. Solo lee: nunca envía, borra ni marca como leído. Se configura en Ajustes → Correo (Gmail con contraseña de aplicación; Hotmail con inicio de sesión de Microsoft, de solo lectura). Opcionalmente resume cada correo con IA.
 - **Memoria:** recuerda lo que le cuentas de ti (nombre, gustos…) aunque cierres la app. Se ve y se edita en Ajustes → Memoria.
 
 Además:
+
+- **Comandos rápidos:** `Ctrl + Shift + K` abre un panel para chat, tareas, correo, calendario, Pomodoro, aplicaciones, sitios, notas y recordatorios.
+- **Centro de avisos:** conserva los avisos recientes; puedes marcarlos como leídos o posponerlos 10 minutos.
+- **Horario de descanso:** configura horas diarias para ocultar los personajes y posponer avisos hasta que termine el descanso.
 
 - **Expresiones:** en Ajustes → Personajes sube fotos del mismo personaje (alegría, pensando, sorpresa, tristeza, saludando) y cambiará de cara según lo que diga.
 - **Varios personajes a la vez**, que de vez en cuando platican entre ellos.
@@ -51,9 +56,9 @@ Además:
 ## Consumo de recursos
 
 - Con el chat cerrado, la ventana mide solo lo que el personaje.
-- La animación va a 10–15 cuadros por segundo (según cuántos personajes haya) y se detiene sola si la ventana queda tapada.
-- El modelo de voz solo se carga al usar 🎤 y se libera a los 3 minutos.
-- **Modo ahorro** (menú o Ajustes → General): animación mínima, sin caminar ni seguir el cursor.
+- La animación usa como máximo 12 cuadros por segundo y baja al mostrar varios personajes; al dormir baja a 2. El lienzo limita la resolución para reducir el uso de GPU.
+- El modelo de voz solo se carga al usar 🎤, usa como máximo dos hilos de CPU en modo WASM y se libera tras un minuto sin dictar.
+- **Modo ahorro** (menú o Ajustes → General): animación a 4 cuadros por segundo, sin movimientos aleatorios, paseos ni seguimiento del cursor.
 - Cada personaje extra en pantalla suma trabajo a la tarjeta de video: si notas la PC lenta, deja menos personajes o activa el modo ahorro.
 
 ## Dónde se guardan los datos

@@ -5,6 +5,9 @@ import { pipeline, env } from './node_modules/@huggingface/transformers/dist/tra
 env.allowLocalModels = false;
 // Los archivos del motor ONNX se sirven desde la app (no desde internet).
 env.backends.onnx.wasm.wasmPaths = 'app://local/node_modules/onnxruntime-web/dist/';
+// Limita los hilos para reducir los picos de CPU al transcribir en WASM.
+// WebGPU no usa este límite para el cálculo principal del modelo.
+env.backends.onnx.wasm.numThreads = 2;
 
 const MODELOS = {
   base: 'onnx-community/whisper-base',   // ~150 MB, rápido

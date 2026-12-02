@@ -20,6 +20,8 @@ const EXPRESIONES = [
 ];
 
 const POR_DEFECTO = {
+  nombreAsistente: 'Asistente',
+  nombreUsuario: '',
   proveedor: 'claude',
   modeloClaude: 'claude-opus-5-5',
   modeloOllama: 'llama3.2',
@@ -27,6 +29,9 @@ const POR_DEFECTO = {
   apiKeyCifrada: '',
   modeloOpenAI: 'gpt-5-mini',
   claveOpenAICifrada: '',
+  chatgptAuthCifrada: '',
+  chatgptHostId: '',
+  modeloChatGPT: '',
   tamano: 'mediano',
   siempreEncima: true,
   saludosAleatorios: true,
@@ -39,6 +44,13 @@ const POR_DEFECTO = {
   memoria: [],
   notas: [],
   recordatorios: [],
+  historialAvisos: [],
+  horarioDescanso: { activo: false, inicio: '22:00', fin: '07:00', ocultarPersonajes: true, silenciarAvisos: true },
+  calendario: {
+    google: { clientId: '', clientSecretCifrado: '', refreshTokenCifrado: '', correo: '' },
+    microsoft: { clientId: '', refreshTokenCifrado: '', correo: '' },
+    notificados: [],
+  },
   bienestar: {
     agua: { activo: false, minutos: 60 },
     estirar: { activo: false, minutos: 50 },
@@ -63,6 +75,12 @@ function cargar() {
   c = { ...structuredClone(POR_DEFECTO), ...c };
   c.bienestar = { ...structuredClone(POR_DEFECTO.bienestar), ...c.bienestar };
   c.correo = { ...structuredClone(POR_DEFECTO.correo), ...c.correo };
+  c.horarioDescanso = { ...structuredClone(POR_DEFECTO.horarioDescanso), ...c.horarioDescanso };
+  c.calendario = { ...structuredClone(POR_DEFECTO.calendario), ...c.calendario };
+  c.calendario.google = { ...structuredClone(POR_DEFECTO.calendario.google), ...c.calendario.google };
+  c.calendario.microsoft = { ...structuredClone(POR_DEFECTO.calendario.microsoft), ...c.calendario.microsoft };
+  c.historialAvisos ||= [];
+  c.calendario.notificados ||= [];
   // Migración desde la primera versión (un solo personaje activo).
   if (c.personajeActivo && !c.enPantalla.length) c.enPantalla = [c.personajeActivo];
   if (c.posicion && c.personajeActivo && !c.posiciones[c.personajeActivo]) c.posiciones[c.personajeActivo] = c.posicion;
@@ -104,6 +122,26 @@ function leerClaveOpenAI() {
 }
 function guardarClaveOpenAI(clave) {
   config.claveOpenAICifrada = clave ? cifrar(clave) : '';
+}
+
+function leerCredencialesChatGPT() {
+  const json = descifrar(config.chatgptAuthCifrada);
+  try { return json ? JSON.parse(json) : null; } catch { return null; }
+}
+function guardarCredencialesChatGPT(cred) {
+  config.chatgptAuthCifrada = cifrar(JSON.stringify(cred));
+  guardar(true);
+}
+function borrarCredencialesChatGPT() {
+  config.chatgptAuthCifrada = '';
+  guardar(true);
+}
+function obtenerHostIdChatGPT() {
+  if (!config.chatgptHostId) {
+    config.chatgptHostId = 'urn:uuid:' + require('crypto').randomUUID();
+    guardar(true);
+  }
+  return config.chatgptHostId;
 }
 
 // Cifrado genérico (DPAPI de Windows, ligado a tu usuario) para credenciales.
@@ -360,6 +398,7 @@ module.exports = {
   get config() { return config; },
   guardar, nuevoId,
   leerApiKey, guardarApiKey, leerClaveOpenAI, guardarClaveOpenAI, cifrar, descifrar,
+  leerCredencialesChatGPT, guardarCredencialesChatGPT, borrarCredencialesChatGPT, obtenerHostIdChatGPT,
   buscarPersonaje, agregarPersonaje, eliminarPersonaje, sembrarIniciales, guardarImagen, borrarImagen, personajePublico, urlImagen,
   recordarDato, olvidarDato,
   agregarNota, marcarNota, borrarNota,

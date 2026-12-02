@@ -14,6 +14,8 @@
     <button data-seccion="memoria">Memoria</button>
     <button data-seccion="notas">Notas y recordatorios</button>
     <button data-seccion="correo">Correo</button>
+    <button data-seccion="calendario">Calendario</button>
+    <button data-seccion="avisos">Centro de avisos</button>
     <button data-seccion="bienestar">Bienestar y Pomodoro</button>
     <button data-seccion="voz">Voz</button>
     <button data-seccion="general">General</button>
@@ -69,8 +71,13 @@
         </label>
         <label class="opcion">
           <input type="radio" name="proveedor" value="openai">
-          <span><strong>OpenAI (en la nube)</strong>
-            <small>Modelos GPT de OpenAI con todas las funciones. Necesita una clave de API de OpenAI (cobro por uso, aparte de ChatGPT Plus).</small></span>
+          <span><strong>OpenAI API</strong>
+            <small>Modelos GPT con clave de API y cobro por uso.</small></span>
+        </label>
+        <label class="opcion">
+          <input type="radio" name="proveedor" value="chatgpt">
+          <span><strong>ChatGPT Plus</strong>
+            <small>Conecta tu cuenta para usar el cupo incluido en tu plan.</small></span>
         </label>
         <label class="opcion">
           <input type="radio" name="proveedor" value="ollama">
@@ -104,6 +111,20 @@
         </label>
         <div class="botones"><button id="cargar-modelos-openai" type="button">Ver los modelos de mi cuenta</button><span id="resultado-modelos" class="resultado"></span></div>
         <p class="ayuda">Los modelos “mini” son mucho más baratos y suficientes para el día a día. Para ver tu pantalla, el modelo debe aceptar imágenes.</p>
+      </div>
+      <div id="config-chatgpt" class="tarjeta">
+        <p class="ayuda">La conexión abre la página oficial de ChatGPT. Tu contraseña no se comparte con el asistente y la sesión queda cifrada en Windows. Las preguntas e imágenes que envíes se mandan a OpenAI para responder; el almacenamiento de respuestas está desactivado.</p>
+        <p id="estado-chatgpt" class="ayuda">No conectado.</p>
+        <div class="botones">
+          <button id="conectar-chatgpt" type="button">Continuar con ChatGPT</button>
+          <button id="desconectar-chatgpt" class="peligro" type="button">Desconectar</button>
+        </div>
+        <label>Modelo de tu plan
+          <input id="modelo-chatgpt" list="lista-modelos-chatgpt" placeholder="Elige un modelo disponible" autocomplete="off">
+          <datalist id="lista-modelos-chatgpt"></datalist>
+        </label>
+        <div class="botones"><button id="cargar-modelos-chatgpt" type="button">Ver modelos de mi plan</button><span id="resultado-modelos-chatgpt" class="resultado"></span></div>
+        <p class="ayuda">El uso cuenta contra los límites de ChatGPT de tu cuenta. Puedes revisar y limitarlo en ChatGPT → Ajustes → Uso.</p>
       </div>
       <div id="config-ollama" class="tarjeta">
         <label>Modelo de Ollama
@@ -207,6 +228,36 @@
       </div>
     </section>
 
+    <!-- Calendario -->
+    <section id="calendario" class="seccion">
+      <h2>Calendario</h2>
+      <p class="ayuda">Solo lectura. El asistente revisa eventos próximos y puede avisarte hasta 10 minutos antes.</p>
+      <div class="tarjeta">
+        <h3>Google Calendar</h3>
+        <p class="ayuda">En <a href="#" data-url="https://console.cloud.google.com/">Google Cloud Console</a> crea un cliente OAuth de tipo Aplicación de escritorio y habilita Google Calendar API. Se solicita acceso de solo lectura. Si el proyecto está en modo de prueba, Google puede pedir que vuelvas a autorizar cada 7 días.</p>
+        <label>Id. de cliente<input id="cal-google-id" placeholder="…apps.googleusercontent.com" autocomplete="off"></label>
+        <label>Secreto del cliente<input id="cal-google-secret" type="password" placeholder="Se guarda cifrado; déjalo vacío si ya lo guardaste" autocomplete="off"></label>
+        <div class="botones"><button id="cal-google-conectar" class="primario">Conectar Google</button><button id="cal-google-cancelar">Cancelar inicio</button><button id="cal-google-quitar" class="peligro">Desconectar</button></div>
+        <p id="cal-google-estado" class="resultado"></p>
+      </div>
+      <div class="tarjeta">
+        <h3>Outlook / Hotmail</h3>
+        <p class="ayuda">Usa el Id. de aplicación que ya configuraste para Hotmail. Autoriza Calendars.Read cuando Microsoft lo solicite.</p>
+        <label>Id. de aplicación<input id="cal-ms-id" placeholder="Id. de cliente de Microsoft" autocomplete="off"></label>
+        <div class="botones"><button id="cal-ms-conectar" class="primario">Conectar Outlook</button><button id="cal-ms-quitar" class="peligro">Desconectar</button><button id="cal-ms-cancelar">Cancelar inicio</button></div>
+        <div id="cal-ms-login" class="codigo-login" hidden><p>Escribe este código en la página de Microsoft:</p><div id="cal-ms-codigo" class="codigo"></div><button id="cal-ms-abrir">Abrir Microsoft</button></div>
+        <p id="cal-ms-estado" class="resultado"></p>
+      </div>
+      <div class="botones"><button id="cal-actualizar">Actualizar eventos</button><span id="cal-actualizado" class="resultado"></span></div>
+      <ul id="lista-eventos" class="lista"></ul>
+    </section>
+
+    <!-- Centro de avisos -->
+    <section id="avisos" class="seccion">
+      <div class="encabezado"><div><h2>Centro de avisos</h2><p class="ayuda">Aquí se guardan correos, recordatorios, bienestar y eventos del calendario.</p></div><button id="avisos-limpiar" class="peligro">Borrar historial</button></div>
+      <ul id="lista-avisos" class="lista"></ul>
+    </section>
+
     <!-- Bienestar -->
     <section id="bienestar" class="seccion">
       <h2>Bienestar</h2>
@@ -228,7 +279,7 @@
       <div class="tarjeta">
         <label class="casilla"><input type="checkbox" id="platicar"> Si hay dos o más personajes en pantalla, que platiquen entre ellos de vez en cuando</label>
         <div><button id="platicar-ahora">Hacer que platiquen ahora</button></div>
-        <p class="ayuda">Cada plática usa la IA elegida (con Claude cuesta una fracción de centavo).</p>
+        <p class="ayuda">Cada plática usa la IA elegida en Ajustes → Inteligencia. ChatGPT Plus cuenta contra los límites de tu plan; OpenAI API puede generar cargos por uso.</p>
       </div>
       <div class="botones"><button id="guardar-bienestar" class="primario">Guardar</button><span id="resultado-bienestar" class="resultado"></span></div>
     </section>
@@ -251,6 +302,14 @@
     <section id="general" class="seccion">
       <h2>General</h2>
       <div class="tarjeta">
+        <label>Nombre del asistente
+          <input id="nombre-asistente" type="text" maxlength="40" placeholder="Por ejemplo: Luna">
+        </label>
+        <label>¿Cómo quieres que te llame?
+          <input id="nombre-usuario" type="text" maxlength="60" placeholder="Tu nombre">
+        </label>
+        <button id="guardar-nombres" class="primario">Guardar nombres</button>
+        <p class="ayuda" id="resultado-nombres" aria-live="polite"></p>
         <label>Atajo para abrir el chat desde cualquier programa
           <select id="atajo">
             <option value="Control+Space">Ctrl + Espacio</option>
@@ -269,11 +328,19 @@
             <option value="dobleextragrande">Doble extra grande</option>
           </select>
         </label>
-        <label class="casilla"><input type="checkbox" id="ahorro"> Modo ahorro de energía (animación mínima, sin caminar ni seguir el cursor)</label>
+        <label class="casilla"><input type="checkbox" id="ahorro"> Modo ahorro de energía (movimiento muy reducido, sin paseos ni seguimiento del cursor)</label>
         <label class="casilla"><input type="checkbox" id="pasear"> Dejar que caminen solos por la pantalla</label>
         <label class="casilla"><input type="checkbox" id="siempre-encima"> Mantener siempre encima de las demás ventanas</label>
         <label class="casilla"><input type="checkbox" id="saludos"> Mostrar mensajes de vez en cuando</label>
         <label class="casilla"><input type="checkbox" id="inicio-windows"> Abrir al iniciar Windows</label>
+      </div>
+      <h2 class="separado">Horario de descanso</h2>
+      <div class="tarjeta">
+        <label class="casilla"><input type="checkbox" id="horario-activo"> Activar horario de descanso</label>
+        <div class="fila-bienestar"><label>Desde<input type="time" id="horario-inicio"></label><label>Hasta<input type="time" id="horario-fin"></label></div>
+        <label class="casilla"><input type="checkbox" id="horario-ocultar"> Ocultar personajes durante ese horario</label>
+        <label class="casilla"><input type="checkbox" id="horario-silenciar"> Posponer avisos hasta que termine el descanso</label>
+        <button id="horario-guardar" class="primario">Guardar horario</button><span id="horario-estado" class="resultado"></span>
       </div>
       <p class="ayuda">Consejos: arrastra al personaje para moverlo, haz clic para abrir el chat y clic derecho para ver el menú. También está en la bandeja del sistema, junto al reloj.</p>
     </section>

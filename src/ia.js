@@ -1,6 +1,7 @@
 // Conversación con la IA (Claude u Ollama), con herramientas y expresiones.
 
 const datos = require('./datos');
+const chatgptAuth = require('./chatgpt-auth');
 const herramientas = require('./herramientas');
 
 const ETIQUETAS = ['normal', ...datos.EXPRESIONES.map(e => e.clave)];
@@ -9,7 +10,11 @@ const ETIQUETAS = ['normal', ...datos.EXPRESIONES.map(e => e.clave)];
 
 function promptDeSistema(p) {
   const memoria = datos.config.memoria;
+  const nombreAsistente = String(datos.config.nombreAsistente || 'Asistente').trim();
+  const nombreUsuario = String(datos.config.nombreUsuario || '').trim();
   return [
+    `El usuario te conoce como ${nombreAsistente}. El personaje seleccionado conserva su nombre propio: ${p.nombre}.`,
+    ...(nombreUsuario ? [`Dirígete al usuario por su nombre, ${nombreUsuario}, de forma natural y sin repetirlo en cada respuesta.`] : []),
     `Eres ${p.nombre}, una asistente que vive en el escritorio de Windows del usuario como un personaje en pantalla. Puedes caminar por la pantalla y el usuario te escribe en un chat junto a ti.`,
     `Tu personalidad: ${p.personalidad || 'amable y servicial'}.`,
     '',
@@ -227,6 +232,96 @@ function obtenerOpenAI() {
   return clienteOpenAI;
 }
 
+async function obtenerClienteChatGPT() {
+  const token = await chatgptAuth.obtenerAccessToken();
+  const mod = require('openai');
+  const OpenAI = mod.default || mod.OpenAI || mod;
+  return new OpenAI({ apiKey: token, baseURL: 'https://api.openai.com/v1', maxRetries: 0 });
+}
+
+function aFormatoResponses(conv) {
+  const salida = [];
+  for (const m of conv.mensajes) {
+    if (m.role === 'system') {
+      salida.push({ role: 'developer', content: textoDeBloques(m.content) });
+      continue;
+    }
+    if (typeof m.content === 'string') {
+      salida.push({ role: m.role, content: m.content });
+      continue;
+    }
+    if (m.role === 'assistant') {
+      const texto = textoDeBloques(m.content);
+      if (texto) salida.push({ role: 'assistant', content: texto });
+      for (const b of m.content.filter(x => x.type === 'tool_use')) {
+        salida.push({ type: 'function_call', call_id: b.id, name: b.name, arguments: JSON.stringify(b.input || {}) });
+      }
+      continue;
+    }
+    const resultados = m.content.filter(b => b.type === 'tool_result');
+    if (resultados.length) {
+      const imagenes = [];
+      for (const r of resultados) {
+        const partes = Array.isArray(r.content) ? r.content : [{ type: 'text', text: String(r.content ?? '') }];
+        salida.push({ type: 'function_call_output', call_id: r.tool_use_id, output: textoDeBloques(partes) || '(sin texto)' });
+        imagenes.push(...partes.filter(p => p.type === 'image'));
+      }
+      if (imagenes.length) salida.push({ role: 'user', content: [{ type: 'input_text', text: 'Imagen devuelta por la herramienta:' }, ...imagenes.map(b => ({ type: 'input_image', image_url: urlImagen(b) }))] });
+      continue;
+    }
+    const partes = m.content.map(b => b.type === 'image'
+      ? { type: 'input_image', image_url: urlImagen(b) }
+      : b.type === 'text' ? { type: 'input_text', text: b.text } : null).filter(Boolean);
+    salida.push({ role: 'user', content: partes });
+  }
+  return salida;
+}
+
+function herramientasResponses() {
+  return herramientas.PARA_OPENAI.map(t => ({
+    type: 'function', name: t.function.name, description: t.function.description,
+    parameters: t.function.parameters, strict: true,
+  }));
+}
+
+async function rondaChatGPT(conv, filtro, senal) {
+  if (!datos.config.modeloChatGPT) throw new Error('Elige un modelo en Ajustes → Inteligencia → ChatGPT Plus.');
+  const stream = await (await obtenerClienteChatGPT()).responses.create({
+    model: datos.config.modeloChatGPT,
+    instructions: conv.sistema,
+    input: aFormatoResponses(conv),
+    tools: herramientasResponses(),
+    max_output_tokens: 16000,
+    store: false,
+    stream: true,
+  }, { signal: senal });
+  let final = null;
+  for await (const event of stream) {
+    if (event.type === 'response.output_text.delta') filtro.empujar(event.delta);
+    else if (event.type === 'response.failed') throw new Error(event.response?.error?.message || 'ChatGPT no pudo completar la respuesta.');
+    else if (event.type === 'response.completed') final = event.response;
+  }
+  if (!final) throw new Error('La respuesta de ChatGPT terminó antes de completarse.');
+  const content = [];
+  const usos = [];
+  for (const item of final.output || []) {
+    if (item.type === 'function_call') {
+      let input = {};
+      try { input = JSON.parse(item.arguments || '{}'); } catch { /* La ejecución reporta argumentos inválidos */ }
+      usos.push({ type: 'tool_use', id: item.call_id, name: item.name, input });
+    } else if (item.type === 'message') {
+      for (const part of item.content || []) {
+        if (part.type === 'refusal') throw new Error(part.refusal || 'Prefiero no responder a eso.');
+        if (part.type === 'output_text' && part.text) content.push({ type: 'text', text: part.text });
+      }
+    }
+  }
+  content.push(...usos);
+  if (!content.length) content.push({ type: 'text', text: '…' });
+  conv.mensajes.push({ role: 'assistant', content });
+  return usos;
+}
+
 const urlImagen = (b) => `data:${b.source.media_type};base64,${b.source.data}`;
 
 // El historial se guarda en un formato común; aquí se traduce al de OpenAI.
@@ -289,6 +384,17 @@ async function rondaOpenAI(conv, filtro, senal) {
 
 // Petición sencilla con respuesta JSON (para resúmenes y pláticas).
 async function jsonOpenAI(prompt, nombre, esquema) {
+  if (datos.config.proveedor === 'chatgpt') {
+    const r = await (await obtenerClienteChatGPT()).responses.create({
+      model: datos.config.modeloChatGPT,
+      input: [{ role: 'user', content: prompt }],
+      text: { format: { type: 'json_schema', name: nombre, schema: esquema, strict: true } },
+      max_output_tokens: 4000,
+      store: false,
+    });
+    const text = r.output_text || '';
+    return text ? JSON.parse(text) : null;
+  }
   const r = await obtenerOpenAI().chat.completions.create({
     model: datos.config.modeloOpenAI,
     messages: [{ role: 'user', content: prompt }],
@@ -315,15 +421,14 @@ async function conversar({ personaje, texto, adjuntos = {}, alTexto, alExpresion
   content.push({ type: 'text', text: texto || '(sin texto)' });
   conv.mensajes.push({ role: 'user', content });
 
-  // Si cambió la personalidad, se avisa con un mensaje de sistema al final
-  // (no se edita el "system" del inicio).
-  if (conv.personalidad !== personaje.personalidad) {
-    conv.mensajes.push({ role: 'system', content: `Actualización: a partir de ahora tu personalidad es: ${personaje.personalidad || 'amable y servicial'}.` });
-    conv.personalidad = personaje.personalidad;
-  }
+  // Instrucciones dinámicas: actualizan también conversaciones ya existentes.
+  const nombreAsistente = String(datos.config.nombreAsistente || 'Asistente').trim();
+  const nombreUsuario = String(datos.config.nombreUsuario || '').trim();
+  conv.mensajes.push({ role: 'system', content: `Identidad actual: el usuario te conoce como ${nombreAsistente}. El personaje seleccionado se llama ${personaje.nombre} y conserva ese nombre propio. ${nombreUsuario ? `El usuario se llama ${nombreUsuario}; llámalo así de forma natural, sin repetirlo en cada respuesta.` : 'Si el usuario te dice su nombre, úsalo y recuérdalo.'} Personalidad actual: ${personaje.personalidad || 'amable y servicial'}.` });
+  conv.personalidad = personaje.personalidad;
 
   const filtro = crearFiltro(alTexto, alExpresion);
-  const ronda = { ollama: rondaOllama, openai: rondaOpenAI }[datos.config.proveedor] || rondaClaude;
+  const ronda = { ollama: rondaOllama, openai: rondaOpenAI, chatgpt: rondaChatGPT }[datos.config.proveedor] || rondaClaude;
   try {
     for (let vuelta = 0; vuelta < 8; vuelta++) {
       filtro.reiniciar();
@@ -378,7 +483,7 @@ async function generarDialogo(a, b) {
   ].join('\n');
 
   let json;
-  if (datos.config.proveedor === 'openai') {
+  if (['openai', 'chatgpt'].includes(datos.config.proveedor)) {
     json = await jsonOpenAI(prompt, 'dialogo', ESQUEMA_DIALOGO);
     if (!json) return [];
   } else if (datos.config.proveedor === 'ollama') {
@@ -423,7 +528,7 @@ async function resumirCorreo(m) {
   ].join('\n');
 
   let json;
-  if (datos.config.proveedor === 'openai') {
+  if (['openai', 'chatgpt'].includes(datos.config.proveedor)) {
     json = await jsonOpenAI(prompt, 'resumen_correo', ESQUEMA_RESUMEN);
     if (!json) return null;
   } else if (datos.config.proveedor === 'ollama') {
@@ -453,9 +558,11 @@ async function resumirCorreo(m) {
 function mensajeDeError(e) {
   const estado = e?.status;
   const esOpenAI = datos.config.proveedor === 'openai';
-  const servicio = esOpenAI ? 'OpenAI' : 'Claude';
-  if (estado === 401) return `La clave de API de ${esOpenAI ? 'OpenAI' : 'Anthropic'} no es válida. Revísala en Ajustes → Inteligencia.`;
-  if (estado === 429) return `Demasiadas peticiones o sin saldo en la cuenta de ${esOpenAI ? 'OpenAI' : 'Anthropic'}. Intenta en un momento.`;
+  const esChatGPT = datos.config.proveedor === 'chatgpt';
+  const servicio = esChatGPT ? 'ChatGPT' : esOpenAI ? 'OpenAI' : 'Claude';
+  if (estado === 401) return esChatGPT ? 'La sesión de ChatGPT venció. Vuelve a conectarla en Ajustes → Inteligencia.' : `La clave de API de ${esOpenAI ? 'OpenAI' : 'Anthropic'} no es válida. Revísala en Ajustes → Inteligencia.`;
+  if (estado === 429) return `Demasiadas peticiones o se alcanzó el límite de ${esChatGPT ? 'ChatGPT' : esOpenAI ? 'OpenAI' : 'Anthropic'}. Intenta más tarde.`;
+  if (estado === 404 && esChatGPT) return `ChatGPT no reconoce el modelo "${datos.config.modeloChatGPT}". Elige uno de los modelos de tu plan.`;
   if (estado === 404 && esOpenAI) return `OpenAI no reconoce el modelo "${datos.config.modeloOpenAI}". Elige otro en Ajustes → Inteligencia.`;
   if (estado === 400) return `${servicio} rechazó la petición: ` + (e?.error?.error?.message || e?.error?.message || e.message || '').slice(0, 200);
   if (estado >= 500) return `El servicio de ${servicio} tuvo un problema. Intenta de nuevo.`;
@@ -464,10 +571,12 @@ function mensajeDeError(e) {
 }
 
 // Modelos de chat disponibles en la cuenta de OpenAI del usuario.
+async function modelosChatGPT() { return chatgptAuth.modelos(); }
+
 async function modelosOpenAI() {
   const ids = [];
   for await (const m of obtenerOpenAI().models.list()) ids.push(m.id);
   return ids.filter(id => /^(gpt|o\d|chatgpt)/.test(id) && !/(audio|realtime|transcribe|tts|image|search|embedding|instruct)/.test(id)).sort();
 }
 
-module.exports = { conversar, generarDialogo, resumirCorreo, mensajeDeError, obtenerCliente, modelosOpenAI, _aFormatoOpenAI: aFormatoOpenAI };
+module.exports = { conversar, generarDialogo, resumirCorreo, mensajeDeError, obtenerCliente, modelosOpenAI, modelosChatGPT, _aFormatoOpenAI: aFormatoOpenAI, _aFormatoResponses: aFormatoResponses };

@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Comandos rápidos</title>
+  <link rel="stylesheet" href="comandos.css">
+</head>
+<body>
+  <header><strong>Comandos rápidos</strong><button id="cerrar" aria-label="Cerrar">×</button></header>
+  <input id="buscar" type="text" placeholder="Busca o escribe una acción…" autocomplete="off" autofocus>
+  <p class="ayuda">Atajo: Ctrl + Shift + K</p>
+  <div id="acciones">
+    <button data-accion="chat"><span>💬</span><span><b>Abrir el chat</b><small>Hablar con tu asistente</small></span></button>
+    <button data-accion="visibilidad"><span>🐾</span><span><b>Mostrar u ocultar personajes</b><small>Alternar los personajes del escritorio</small></span></button>
+    <button data-accion="tareas"><span>☑️</span><span><b>Ver tareas y recordatorios</b><small>Abrir notas y pendientes</small></span></button>
+    <button data-accion="centro"><span>🔔</span><span><b>Centro de avisos</b><small>Ver avisos y posponerlos</small></span></button>
+    <button data-accion="correo"><span>✉️</span><span><b>Abrir correo</b><small>Conexiones y preferencias</small></span></button>
+    <button data-accion="calendario"><span>📅</span><span><b>Abrir calendario</b><small>Eventos próximos y cuentas</small></span></button>
+    <button data-accion="pomodoro"><span>🍅</span><span><b>Iniciar Pomodoro</b><small>Usar el tiempo configurado</small></span></button>
+    <button data-accion="app"><span>🪟</span><span><b>Abrir una aplicación</b><small>Escribe su nombre</small></span></button>
+    <button data-accion="sitio"><span>🌐</span><span><b>Abrir un sitio</b><small>Escribe su dirección</small></span></button>
+    <button data-accion="nota"><span>📝</span><span><b>Crear una nota</b><small>Guardar una nota o pendiente</small></span></button>
+    <button data-accion="recordatorio"><span>⏰</span><span><b>Crear un recordatorio</b><small>Elegir mensaje y fecha</small></span></button>
+  </div>
+  <form id="formulario" hidden>
+    <label id="etiqueta"></label>
+    <input id="valor" maxlength="1000" autocomplete="off">
+    <label id="etiqueta-fecha" hidden>¿Cuándo quieres que te avise?<input id="cuando" type="datetime-local"></label>
+    <div class="botones"><button type="button" id="volver">Volver</button><button class="primario" id="ejecutar">Continuar</button></div>
+  </form>
+  <p id="resultado" aria-live="polite"></p>
+  <script src="comandos.js"></script>
+</body>
+</html>

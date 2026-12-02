@@ -182,6 +182,7 @@ function programarAccion(ms) {
 }
 
 function accionAleatoria() {
+  if (estado?.ahorro) { programarAccion(45000 + Math.random() * 30000); return; }
   if (libre()) {
     const r = Math.random();
     if (estado?.pasear && !estado?.ahorro && r < 0.5) { caminar(); return; }
@@ -197,9 +198,9 @@ function accionAleatoria() {
 function fijarFps() {
   if (!animador) return;
   const n = estado?.enPantalla?.length || 1;
-  const base = estado?.ahorro ? 6 : n >= 5 ? 10 : n >= 3 ? 12 : 15;
-  if (modo === 'caminando' || arrastre) animador.fps = 30;
-  else if (modo === 'durmiendo') animador.fps = Math.min(6, base);
+  const base = estado?.ahorro ? 4 : n >= 5 ? 6 : n >= 3 ? 8 : 12;
+  if (modo === 'caminando' || arrastre) animador.fps = 24;
+  else if (modo === 'durmiendo') animador.fps = Math.min(2, base);
   else animador.fps = base;
 }
 
@@ -317,16 +318,21 @@ api.alCursor(({ dx, dy }) => {
   inclinarCursor = d < 420 && d > 30 ? Math.max(-1, Math.min(1, dx / 420)) * 0.35 : 0;
 });
 
-// Une las fuentes de inclinación (10 veces por segundo; el animador suaviza).
-setInterval(() => {
-  if (!animador) return;
-  let inclinar = inclinarExtra;
-  if (modo === 'caminando') inclinar = direccion * 0.12;
-  else if (modo === 'quieto' && !arrastre) inclinar += inclinarCursor;
-  if (arrastre) { arrastre.inclinar *= 0.7; inclinar = arrastre.inclinar; }
-  animador.objetivo.inclinar = modo === 'durmiendo' ? 0 : inclinar;
-  animador.objetivo.hablar = enviando && textoActual ? 1 : 0;
-}, 100);
+// La pose cambia con menos frecuencia cuando está quieta; mantiene respuesta
+// rápida al caminar, arrastrar o mostrar actividad de conversación.
+function actualizarPose() {
+  if (animador) {
+    let inclinar = inclinarExtra;
+    if (modo === 'caminando') inclinar = direccion * 0.12;
+    else if (modo === 'quieto' && !arrastre) inclinar += inclinarCursor;
+    if (arrastre) { arrastre.inclinar *= 0.7; inclinar = arrastre.inclinar; }
+    animador.objetivo.inclinar = modo === 'durmiendo' ? 0 : inclinar;
+    animador.objetivo.hablar = enviando && textoActual ? 1 : 0;
+  }
+  const activo = modo === 'caminando' || arrastre || enviando;
+  setTimeout(actualizarPose, activo ? 100 : modo === 'durmiendo' ? 1000 : 250);
+}
+actualizarPose();
 
 // ---------- Avisos, pláticas y Pomodoro ----------
 

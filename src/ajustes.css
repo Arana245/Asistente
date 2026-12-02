@@ -26,7 +26,7 @@ body {
 [hidden] { display: none !important; }
 
 nav {
-  width: 190px; flex: none; padding: 20px 12px;
+  width: 190px; flex: none; padding: 20px 12px; overflow-y: auto;
   border-right: 1px solid var(--borde);
   display: flex; flex-direction: column; gap: 2px;
 }
@@ -65,7 +65,7 @@ button.peligro { color: #c94040; }
 }
 label { display: flex; flex-direction: column; gap: 4px; font-weight: 600; font-size: 13px; }
 label.casilla { flex-direction: row; align-items: center; gap: 8px; font-weight: 400; font-size: 14px; }
-input:not([type]), input[type=password], select, textarea {
+input:not([type]), input[type=password], input[type=time], select, textarea {
   font: inherit; font-weight: 400; padding: 8px 10px; border-radius: 8px;
   border: 1px solid var(--borde); background: var(--fondo); color: var(--texto); outline: none;
 }
@@ -144,3 +144,10 @@ nav button { font-size: 13.5px; }
 
 .opciones-proveedor { grid-template-columns: repeat(3, 1fr); }
 @media (max-width: 760px) { .opciones-proveedor { grid-template-columns: 1fr; } }
+
+#lista-avisos li, #lista-eventos li { align-items: flex-start; flex-wrap: wrap; }
+#lista-avisos li .texto, #lista-eventos li .texto { min-width: 180px; }
+#lista-avisos li small, #lista-eventos li small { display: block; margin-top: 3px; }
+#lista-avisos li.aviso-nuevo { border-left: 3px solid var(--rosa); }
+#lista-avisos li.aviso-leido { opacity: .78; }
+#lista-eventos strong { display: block; }

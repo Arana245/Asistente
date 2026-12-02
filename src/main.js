@@ -19,6 +19,10 @@ const avisos = require('./avisos');
 const sistema = require('./sistema');
 const ia = require('./ia');
 const correo = require('./correo');
+const calendario = require('./calendario');
+const centroAvisos = require('./centro-avisos');
+const chatgptAuth = require('./chatgpt-auth');
+chatgptAuth.alCambiar(() => enviarEstado());
 
 // ---------- Rendimiento ----------
 // Menos procesos y trabajo en segundo plano de Chromium que no usamos.
@@ -46,6 +50,8 @@ const ventanas = new Map();     // personajeId -> BrowserWindow
 const chatsAbiertos = new Set(); // personajeIds con el chat visible
 const peticiones = new Map();   // personajeId -> AbortController
 let ventanaAjustes = null;
+let ventanaComandos = null;
+const ocultosHorarioDescanso = new Set();
 let bandeja = null;
 let ultimaUsada = null;
 let atajoActivo = null;
@@ -124,7 +130,7 @@ function crearVentana(id) {
   if (config().siempreEncima) v.setAlwaysOnTop(true, 'floating');
   v.setIgnoreMouseEvents(true, { forward: true });
   v.loadURL('app://local/index.html?id=' + encodeURIComponent(id));
-  v.once('ready-to-show', () => v.showInactive());
+  v.once('ready-to-show', () => { if (avisos.ocultarPersonajes()) { ocultosHorarioDescanso.add(id); v.hide(); } else v.showInactive(); });
 
   let temporizador = null;
   v.on('move', () => {
@@ -193,6 +199,7 @@ function aplicarTamano() {
 function estadoPublico(id) {
   const c = config();
   return {
+    nombreAsistente: c.nombreAsistente, nombreUsuario: c.nombreUsuario,
     personaje: datos.personajePublico(datos.buscarPersonaje(id)),
     personajes: c.personajes.map(datos.personajePublico),
     enPantalla: c.enPantalla,
@@ -201,6 +208,8 @@ function estadoPublico(id) {
     tieneApiKey: !!datos.leerApiKey(),
     apiKeyDesdeEntorno: !c.apiKeyCifrada && !!process.env.ANTHROPIC_API_KEY,
     modeloOpenAI: c.modeloOpenAI,
+    modeloChatGPT: c.modeloChatGPT,
+    chatgpt: chatgptAuth.estadoPublico(),
     tieneClaveOpenAI: !!datos.leerClaveOpenAI(),
     claveOpenAIDesdeEntorno: !c.claveOpenAICifrada && !!process.env.OPENAI_API_KEY,
     tamano: c.tamano, siempreEncima: c.siempreEncima, saludosAleatorios: c.saludosAleatorios,
@@ -208,6 +217,7 @@ function estadoPublico(id) {
     atajo: c.atajo, atajoActivo,
     bienestar: c.bienestar, platicarEntreEllos: c.platicarEntreEllos,
     pomodoroConf: c.pomodoro, pomodoro: avisos.estadoPomodoro(),
+    horarioDescanso: c.horarioDescanso, descansoActivo: avisos.dentroDelHorario(),
     voz: c.voz,
     anchoPersonaje: medidas().anchoPersonaje, anchoChat: ANCHO_CHAT,
   };
@@ -215,7 +225,7 @@ function estadoPublico(id) {
 
 function estadoAjustes() {
   const c = config();
-  return { ...estadoPublico(null), memoria: c.memoria, notas: c.notas, recordatorios: c.recordatorios, correo: correo.estadoPublico() };
+  return { ...estadoPublico(null), memoria: c.memoria, notas: c.notas, recordatorios: c.recordatorios, correo: correo.estadoPublico(), calendario: calendario.estadoPublico(), historialAvisos: centroAvisos.listar() };
 }
 
 function enviarEstado() {
@@ -231,6 +241,7 @@ function ventanaPrincipal() {
 }
 
 function abrirChatPrincipal() {
+  if (avisos.ocultarPersonajes()) return false;
   if (!ventanas.size && config().personajes[0]) {
     config().enPantalla = [config().personajes[0].id];
     datos.guardar();
@@ -261,14 +272,29 @@ function abrirAjustes(seccion) {
 
 // ---------- Bandeja ----------
 
+function abrirComandos() {
+  if (ventanaComandos) { ventanaComandos.show(); ventanaComandos.focus(); return; }
+  ventanaComandos = new BrowserWindow({
+    width: 480, height: 660, minWidth: 420, minHeight: 520, resizable: true, frame: false,
+    show: false, title: 'Comandos rápidos', autoHideMenuBar: true, backgroundColor: '#faf7f5',
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, spellcheck: false },
+  });
+  ventanaComandos.loadURL('app://local/comandos.html');
+  ventanaComandos.once('ready-to-show', () => { ventanaComandos?.show(); ventanaComandos?.focus(); });
+  ventanaComandos.on('closed', () => { ventanaComandos = null; });
+}
+
 function construirMenuBandeja() {
   if (!bandeja) return;
   const c = config();
   const algunaVisible = [...ventanas.values()].some(v => v.isVisible());
   const pomo = avisos.estadoPomodoro();
   const menu = Menu.buildFromTemplate([
-    { label: algunaVisible ? 'Ocultar' : 'Mostrar', click: alternarVisibles },
-    { label: `Abrir chat${atajoActivo ? '\t' + atajoActivo.replace('Control', 'Ctrl').replace('Space', 'Espacio') : ''}`, click: abrirChatPrincipal },
+    { label: avisos.ocultarPersonajes() ? 'Personajes ocultos · horario activo' : algunaVisible ? 'Ocultar' : 'Mostrar', enabled: !avisos.ocultarPersonajes(), click: alternarVisibles },
+    { label: 'Comandos rápidos  (Ctrl + Shift + K)', click: abrirComandos },
+    { label: 'Centro de avisos', click: () => abrirAjustes('avisos') },
+    { label: 'Calendario', click: () => abrirAjustes('calendario') },
+    { label: 'Abrir chat', click: abrirChatPrincipal },
     { type: 'separator' },
     {
       label: 'Personajes en pantalla',
@@ -308,6 +334,7 @@ function construirMenuBandeja() {
 }
 
 function alternarVisibles() {
+  if (avisos.ocultarPersonajes()) return;
   const algunaVisible = [...ventanas.values()].some(v => v.isVisible());
   for (const v of ventanas.values()) algunaVisible ? v.hide() : v.showInactive();
   construirMenuBandeja();
@@ -345,14 +372,42 @@ function registrarAtajo() {
   for (const a of opciones) {
     try { if (a && globalShortcut.register(a, abrirChatPrincipal)) { atajoActivo = a; break; } } catch { /* atajo inválido */ }
   }
+  try { globalShortcut.register('Control+Shift+K', abrirComandos); } catch { /* atajo ocupado */ }
 }
 
 // ---------- Avisos ----------
 
+function aplicarDescansoProgramado(activo) {
+  const ocultar = activo && config().horarioDescanso.ocultarPersonajes;
+  if (ocultar) {
+    for (const [id, v] of ventanas) if (v.isVisible()) { ocultosHorarioDescanso.add(id); v.hide(); }
+  } else {
+    for (const id of ocultosHorarioDescanso) {
+      const v = ventanas.get(id);
+      if (v && config().enPantalla.includes(id)) v.showInactive();
+    }
+    ocultosHorarioDescanso.clear();
+  }
+  construirMenuBandeja();
+  ventanaAjustes?.webContents.send('estado', estadoAjustes());
+}
+
 function entregarAviso(aviso) {
+  avisos.actualizarHorarioSilencio();
+  const silenciar = avisos.silenciarAvisos();
+  if (silenciar && ['bienestar', 'pomodoro'].includes(aviso.tipo)) {
+    const n = aviso.historialId ? null : centroAvisos.registrar(aviso);
+    const idAviso = aviso.historialId || n?.id;
+    if (idAviso) centroAvisos.marcarLeido(idAviso, true);
+    return;
+  }
+  if (silenciar && aviso.historialId) { centroAvisos.posponerHasta(aviso.historialId, avisos.finHorarioSilencio()); return; }
+  if (!aviso.historialId) centroAvisos.registrar(aviso, silenciar ? avisos.finHorarioSilencio() : 0);
+  if (silenciar) return;
   let id = aviso.personajeId && ventanas.has(aviso.personajeId) ? aviso.personajeId : ventanaPrincipal()[0];
   const v = id && ventanas.get(id);
-  if (v) {
+  const ocultar = avisos.ocultarPersonajes();
+  if (v && !ocultar) {
     if (!v.isVisible() && aviso.persistente) v.showInactive();
     v.webContents.send('aviso', aviso);
   }
@@ -360,7 +415,7 @@ function entregarAviso(aviso) {
   if (aviso.tipo !== 'bienestar' && Notification.isSupported()) {
     const p = datos.buscarPersonaje(id);
     const n = new Notification({ title: p ? p.nombre : 'Asistente', body: aviso.texto, silent: false });
-    n.on('click', () => { if (v) { v.showInactive(); v.webContents.send('abrir-chat'); } });
+    n.on('click', () => { if (v && !avisos.ocultarPersonajes()) { v.showInactive(); v.webContents.send('abrir-chat'); } });
     n.show();
   }
 }
@@ -382,7 +437,7 @@ async function platicar() {
 }
 
 // ---------- Cursor ----------
-// Unas 8 veces por segundo; solo se envía a las ventanas cerca del cursor.
+// Cuatro veces por segundo; solo se envía a las ventanas cerca del cursor.
 
 function seguirCursor() {
   const lejos = new Set();
@@ -400,7 +455,7 @@ function seguirCursor() {
       if (cerca) { lejos.delete(id); v.webContents.send('cursor', { dx, dy }); }
       else if (!lejos.has(id)) { lejos.add(id); v.webContents.send('cursor', { dx: 9999, dy: 9999 }); }
     }
-  }, 125);
+  }, 250);
 }
 
 // ---------- IPC: ventana del personaje ----------
@@ -542,10 +597,16 @@ ipcMain.handle('mostrar-personaje', (_e, { id, mostrar }) => { mostrarPersonaje(
 
 ipcMain.handle('guardar-ajustes', (_e, cambios) => {
   const c = config();
-  const permitidos = ['proveedor', 'modeloClaude', 'modeloOpenAI', 'modeloOllama', 'urlOllama', 'tamano', 'siempreEncima', 'saludosAleatorios',
-    'pasear', 'iniciarConWindows', 'ahorro', 'atajo', 'bienestar', 'platicarEntreEllos', 'pomodoro', 'voz'];
+  const permitidos = ['proveedor', 'modeloClaude', 'modeloOpenAI', 'modeloChatGPT', 'modeloOllama', 'urlOllama', 'tamano', 'siempreEncima', 'saludosAleatorios',
+    'pasear', 'iniciarConWindows', 'ahorro', 'atajo', 'nombreAsistente', 'nombreUsuario', 'bienestar', 'platicarEntreEllos', 'pomodoro', 'voz', 'horarioDescanso'];
   const antes = { tamano: c.tamano, atajo: c.atajo };
   for (const k of permitidos) if (k in cambios) c[k] = cambios[k];
+  if ('horarioDescanso' in cambios) {
+    const h = cambios.horarioDescanso || {}, hhmm = (v, d) => /^([01]\d|2[0-3]):[0-5]\d$/.test(v) ? v : d;
+    c.horarioDescanso = { activo: !!h.activo, inicio: hhmm(h.inicio, '22:00'), fin: hhmm(h.fin, '07:00'), ocultarPersonajes: h.ocultarPersonajes !== false, silenciarAvisos: h.silenciarAvisos !== false };
+    avisos.actualizarHorarioSilencio();
+    aplicarDescansoProgramado(avisos.dentroDelHorario());
+  }
   if ('apiKey' in cambios) datos.guardarApiKey(String(cambios.apiKey || '').trim());
   if ('claveOpenAI' in cambios) datos.guardarClaveOpenAI(String(cambios.claveOpenAI || '').trim());
   datos.guardar();
@@ -581,6 +642,46 @@ ipcMain.handle('nota-agregar', (_e, { texto, tipo }) => { datos.agregarNota(text
 ipcMain.handle('nota-marcar', (_e, { id, hecho }) => { datos.marcarNota(id, hecho); enviarEstado(); return true; });
 ipcMain.handle('nota-borrar', (_e, id) => { datos.borrarNota(id); enviarEstado(); return true; });
 ipcMain.handle('recordatorio-cancelar', (_e, id) => { avisos.cancelarRecordatorio(id); enviarEstado(); return true; });
+ipcMain.handle('aviso-marcar', (_e, { id, leido }) => { centroAvisos.marcarLeido(id, leido); enviarEstado(); return true; });
+ipcMain.handle('aviso-posponer', (_e, { id, minutos }) => { centroAvisos.posponer(id, minutos); enviarEstado(); return true; });
+ipcMain.handle('avisos-limpiar', () => { centroAvisos.limpiar(); enviarEstado(); return true; });
+
+ipcMain.handle('calendario-google-conectar', async (_e, datosGoogle) => {
+  try { const r = await calendario.conectarGoogle(datosGoogle || {}); if (r.url) shell.openExternal(r.url); enviarEstadoAjustes(); return { ok: true }; }
+  catch (e) { return { ok: false, error: e.message }; }
+});
+ipcMain.handle('calendario-microsoft-conectar', async (_e, clientId) => {
+  try { const r = await calendario.iniciarMicrosoft(clientId); shell.openExternal(r.url); enviarEstadoAjustes(); return { ok: true, codigo: r.codigo }; }
+  catch (e) { return { ok: false, error: e.message }; }
+});
+ipcMain.handle('calendario-cancelar', (_e, provider) => calendario.cancelar(provider));
+ipcMain.handle('calendario-actualizar', async () => { try { const eventos = await calendario.actualizarEventos(); enviarEstadoAjustes(); return { ok: true, eventos }; } catch (e) { return { ok: false, error: e.message }; } });
+ipcMain.handle('calendario-desconectar', async (_e, provider) => {
+  const r = await dialog.showMessageBox(ventanaAjustes, { type: 'question', buttons: ['Desconectar', 'Cancelar'], defaultId: 1, cancelId: 1, message: '¿Desconectar este calendario?', detail: 'Se borrará del equipo el acceso guardado. Puedes conectarlo otra vez cuando quieras.' });
+  if (r.response !== 0) return false;
+  calendario.desconectar(provider); enviarEstadoAjustes(); return true;
+});
+
+ipcMain.handle('comando-ejecutar', async (_e, d = {}) => {
+  try {
+    let mensaje = '';
+    switch (d.accion) {
+      case 'chat': abrirChatPrincipal(); break;
+      case 'visibilidad': alternarVisibles(); break;
+      case 'tareas': abrirAjustes('notas'); break;
+      case 'centro': abrirAjustes('avisos'); break;
+      case 'correo': abrirAjustes('correo'); break;
+      case 'calendario': abrirAjustes('calendario'); break;
+      case 'pomodoro': mensaje = avisos.iniciarPomodoro(); break;
+      case 'app': mensaje = await sistema.abrirAplicacion(d.texto); if (mensaje.startsWith('No encontré')) return { ok: false, error: mensaje }; break;
+      case 'sitio': mensaje = sistema.abrirSitio(d.texto); break;
+      case 'nota': datos.agregarNota(d.texto, 'nota'); enviarEstado(); mensaje = 'Nota guardada.'; break;
+      case 'recordatorio': avisos.crearRecordatorio({ mensaje: d.texto, cuando: Number(d.cuando) }); enviarEstado(); mensaje = 'Recordatorio programado.'; break;
+      default: return { ok: false, error: 'No reconozco esa acción.' };
+    }
+    return { ok: true, mensaje };
+  } catch (e) { return { ok: false, error: e.message || 'No se pudo completar la acción.' }; }
+});
 ipcMain.handle('conversaciones-borrar', async () => {
   const r = await dialog.showMessageBox(ventanaAjustes, {
     type: 'question', buttons: ['Borrar', 'Cancelar'], defaultId: 1, cancelId: 1,
@@ -595,6 +696,17 @@ ipcMain.handle('platica-ahora', () => { platicar(); return true; });
 ipcMain.handle('openai-modelos', async () => {
   try { return { ok: true, modelos: await ia.modelosOpenAI() }; }
   catch (e) { return { ok: false, error: ia.mensajeDeError(e) }; }
+});
+
+ipcMain.handle('chatgpt-conectar', async () => {
+  try { return await chatgptAuth.conectar(); }
+  catch (e) { return { ok: false, error: e.message }; }
+});
+ipcMain.handle('chatgpt-cancelar', () => { chatgptAuth.cancelar(); return true; });
+ipcMain.handle('chatgpt-desconectar', () => chatgptAuth.desconectar());
+ipcMain.handle('chatgpt-modelos', async () => {
+  try { return { ok: true, modelos: await ia.modelosChatGPT() }; }
+  catch (e) { return { ok: false, error: e.message }; }
 });
 
 // ---------- Correo ----------
@@ -751,7 +863,7 @@ if (!app.requestSingleInstanceLock()) {
   // Clic en el icono del escritorio o de la barra de tareas con la app ya
   // abierta: muestra a los personajes y abre el chat.
   app.on('second-instance', () => {
-    for (const v of ventanas.values()) if (!v.isVisible()) v.showInactive();
+    if (!avisos.ocultarPersonajes()) for (const v of ventanas.values()) if (!v.isVisible()) v.showInactive();
     construirMenuBandeja();
     abrirChatPrincipal();
   });
@@ -780,8 +892,11 @@ if (!app.requestSingleInstanceLock()) {
       entregar: entregarAviso,
       pomodoro: (estado) => { for (const v of ventanas.values()) v.webContents.send('pomodoro', estado); construirMenuBandeja(); },
       dormir: (d) => { for (const v of ventanas.values()) v.webContents.send('dormir', d); },
+      descanso: aplicarDescansoProgramado,
       platicar,
     });
+    centroAvisos.iniciar({ entregar: entregarAviso, cambio: () => ventanaAjustes?.webContents.send('estado', estadoAjustes()) });
+    calendario.iniciar({ entregar: entregarAviso, cambio: enviarEstadoAjustes });
     correo.iniciar({
       nuevos: (cuenta, mensajes) => avisarCorreos(cuenta, mensajes).catch(e => console.warn('Aviso de correo:', e.message)),
       cambio: enviarEstadoAjustes,

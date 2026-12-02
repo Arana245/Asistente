@@ -65,7 +65,7 @@
       this.webgl2 = typeof WebGL2RenderingContext !== 'undefined' && this.gl instanceof WebGL2RenderingContext;
       this.prepararPrograma();
       this.prepararMalla();
-      requestAnimationFrame((t) => this.cuadro(t));
+      this.programarCuadro(0);
     }
 
     prepararPrograma() {
@@ -139,7 +139,8 @@
       let alto = altoMax, ancho = alto * this.proporcion;
       if (ancho > anchoMax) { ancho = anchoMax; alto = ancho / this.proporcion; }
       const cssW = ancho * (1 + 2 * MARGEN_X), cssH = alto * (1 + MARGEN_Y);
-      const dpr = window.devicePixelRatio || 1;
+      // Evita lienzos enormes en pantallas HiDPI; 1.5x conserva buena nitidez con menos GPU.
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
       this.lienzo.style.width = cssW + 'px';
       this.lienzo.style.height = cssH + 'px';
       this.lienzo.width = Math.round(cssW * dpr);
@@ -154,14 +155,25 @@
       return { left: r.left + (r.width - w) / 2, top: r.top + (r.height - h), width: w, height: h };
     }
 
+    programarCuadro(espera) {
+      clearTimeout(this.temporizadorCuadro);
+      this.temporizadorCuadro = setTimeout(() => requestAnimationFrame((t) => this.cuadro(t)), Math.max(0, espera));
+    }
+
     cuadro(ahora) {
-      requestAnimationFrame((t) => this.cuadro(t));
-      if (!this.listo) return;
-      if (ahora - this.ultimoDibujo < 1000 / this.fps - 2) return; // limita los FPS
+      if (!this.listo) { this.programarCuadro(250); return; }
+      const intervalo = 1000 / Math.max(1, this.fps);
+      const transcurrido = ahora - this.ultimoDibujo;
+      if (transcurrido < intervalo - 1) {
+        // requestAnimationFrame llama a 60 Hz; dormir el tiempo restante evita
+        // ejecutar callbacks y despertar el renderer entre cuadros visibles.
+        this.programarCuadro(intervalo - transcurrido - 16);
+        return;
+      }
       this.ultimoDibujo = ahora;
       const dt = Math.min(0.2, (ahora - this.anterior) / 1000);
       this.anterior = ahora;
-      const k = 1 - Math.exp(-dt * 6); // suavizado independiente de los FPS
+      const k = 1 - Math.exp(-dt * 6);
       for (const n in this.param) this.param[n] += (this.objetivo[n] - this.param[n]) * k;
 
       const gl = this.gl;
@@ -174,6 +186,7 @@
       gl.uniform1f(this.u.uDormir, this.param.dormir);
       gl.uniform1f(this.u.uRitmo, 1.6 - this.param.dormir * 0.7);
       gl.drawElements(gl.TRIANGLES, this.numIndices, gl.UNSIGNED_SHORT, 0);
+      this.programarCuadro(intervalo - 16);
     }
   }
 

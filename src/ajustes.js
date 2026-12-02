@@ -33,12 +33,18 @@ function aplicar(e) {
   pintarNotas();
   pintarRecordatorios();
   pintarCorreo();
+  pintarCalendario();
+  pintarAvisos();
   // Inteligencia
   document.querySelectorAll('input[name=proveedor]').forEach(r => { r.checked = r.value === e.proveedor; });
   mostrarProveedor();
   $('#modelo-claude').value = e.modeloClaude;
   $('#modelo-ollama').value = e.modeloOllama;
   if (document.activeElement !== $('#modelo-openai')) $('#modelo-openai').value = e.modeloOpenAI;
+  if (document.activeElement !== $('#modelo-chatgpt')) $('#modelo-chatgpt').value = e.modeloChatGPT || '';
+  const cg = e.chatgpt || {};
+  $('#estado-chatgpt').textContent = cg.conectado ? '✓ Conectado: ' + cg.correo : (cg.error || 'No conectado.');
+  $('#desconectar-chatgpt').disabled = !cg.conectado;
   $('#estado-clave-openai').textContent = e.tieneClaveOpenAI
     ? (e.claveOpenAIDesdeEntorno ? '✓ Usando la clave de la variable OPENAI_API_KEY.' : '✓ Hay una clave guardada. Escribe otra solo si quieres cambiarla.')
     : 'Todavía no hay clave guardada.';
@@ -58,6 +64,8 @@ function aplicar(e) {
   }
   $('#platicar-ahora').disabled = e.enPantalla.length < 2;
   // Voz y general
+  if (document.activeElement !== $('#nombre-asistente')) $('#nombre-asistente').value = e.nombreAsistente || 'Asistente';
+  if (document.activeElement !== $('#nombre-usuario')) $('#nombre-usuario').value = e.nombreUsuario || '';
   $('#modelo-voz').value = e.voz?.modelo || 'base';
   $('#atajo').value = e.atajo;
   $('#estado-atajo').textContent = e.atajoActivo
@@ -69,6 +77,15 @@ function aplicar(e) {
   $('#siempre-encima').checked = e.siempreEncima;
   $('#saludos').checked = e.saludosAleatorios;
   $('#inicio-windows').checked = e.iniciarConWindows;
+  if (!document.querySelector('#general').contains(document.activeElement)) {
+    const h = e.horarioDescanso || {};
+    $('#horario-activo').checked = !!h.activo;
+    $('#horario-inicio').value = h.inicio || '22:00';
+    $('#horario-fin').value = h.fin || '07:00';
+    $('#horario-ocultar').checked = h.ocultarPersonajes !== false;
+    $('#horario-silenciar').checked = h.silenciarAvisos !== false;
+  }
+  $('#horario-estado').textContent = e.descansoActivo ? 'En horario de descanso.' : 'Fuera del horario de descanso.';
 }
 
 api.obtenerEstado().then((e) => { aplicar(e); irA(location.hash.slice(1)); });
@@ -153,6 +170,7 @@ function mostrarProveedor() {
   const p = proveedorElegido();
   $('#config-claude').hidden = p !== 'claude';
   $('#config-openai').hidden = p !== 'openai';
+  $('#config-chatgpt').hidden = p !== 'chatgpt';
   $('#config-ollama').hidden = p !== 'ollama';
 }
 document.querySelectorAll('input[name=proveedor]').forEach(r => r.addEventListener('change', mostrarProveedor));
@@ -162,6 +180,7 @@ async function guardarIA() {
     proveedor: proveedorElegido(),
     modeloClaude: $('#modelo-claude').value,
     modeloOpenAI: $('#modelo-openai').value.trim() || 'gpt-5-mini',
+    modeloChatGPT: $('#modelo-chatgpt').value.trim(),
     modeloOllama: $('#modelo-ollama').value.trim() || 'llama3.2',
     urlOllama: $('#url-ollama').value.trim() || 'http://localhost:11434',
   };
@@ -175,6 +194,7 @@ async function guardarIA() {
 }
 
 $('#cargar-modelos-openai').addEventListener('click', async () => {
+
   await guardarIA(); // por si acaba de escribir la clave
   resultado('#resultado-modelos', 'Consultando…', '');
   const r = await api.modelosOpenAI();
@@ -182,6 +202,26 @@ $('#cargar-modelos-openai').addEventListener('click', async () => {
   $('#lista-modelos-openai').innerHTML = r.modelos.map(m => `<option value="${escapar(m)}"></option>`).join('');
   resultado('#resultado-modelos', `✓ ${r.modelos.length} modelos. Haz clic en el campo Modelo para elegir.`, 'ok');
 });
+$('#conectar-chatgpt').addEventListener('click', async () => {
+  const r = await api.chatgptConectar();
+  if (!r.ok) resultado('#resultado-modelos-chatgpt', r.error, 'mal');
+  else resultado('#resultado-modelos-chatgpt', 'Se abrió ChatGPT en el navegador. Autoriza la conexión y vuelve aquí.', 'ok');
+});
+$('#desconectar-chatgpt').addEventListener('click', async () => {
+  await api.chatgptDesconectar();
+  resultado('#resultado-modelos-chatgpt', 'Cuenta desconectada.', 'ok');
+});
+$('#cargar-modelos-chatgpt').addEventListener('click', async () => {
+  await guardarIA();
+  resultado('#resultado-modelos-chatgpt', 'Consultando modelos de tu plan…', '');
+  const r = await api.chatgptModelos();
+  if (!r.ok) { resultado('#resultado-modelos-chatgpt', '✗ ' + r.error, 'mal'); return; }
+  $('#lista-modelos-chatgpt').innerHTML = r.modelos.map(m => '<option value="' + escapar(m.id) + '">' + escapar(m.nombre) + '</option>').join('');
+  if (!$('#modelo-chatgpt').value && r.modelos.length) $('#modelo-chatgpt').value = r.modelos[0].id;
+  await guardarIA();
+  resultado('#resultado-modelos-chatgpt', '✓ ' + r.modelos.length + ' modelos disponibles.', 'ok');
+});
+
 $('#guardar-ia').addEventListener('click', async () => { await guardarIA(); resultado('#resultado-ia', '✓ Guardado', 'ok'); });
 $('#probar-ia').addEventListener('click', async () => {
   await guardarIA();
@@ -278,6 +318,12 @@ $('#platicar-ahora').addEventListener('click', () => api.platicaAhora());
 
 // ---------- Voz y general ----------
 
+$('#guardar-nombres').addEventListener('click', async () => {
+  const nombreAsistente = $('#nombre-asistente').value.trim().slice(0, 40) || 'Asistente';
+  const nombreUsuario = $('#nombre-usuario').value.trim().slice(0, 60);
+  await api.guardarAjustes({ nombreAsistente, nombreUsuario });
+  resultado('#resultado-nombres', '✓ Nombres guardados', 'ok');
+});
 $('#modelo-voz').addEventListener('change', (e) => api.guardarAjustes({ voz: { modelo: e.target.value } }));
 $('#atajo').addEventListener('change', (e) => api.guardarAjustes({ atajo: e.target.value }));
 $('#tamano').addEventListener('change', (e) => api.guardarAjustes({ tamano: e.target.value }));
@@ -286,10 +332,67 @@ $('#pasear').addEventListener('change', (e) => api.guardarAjustes({ pasear: e.ta
 $('#siempre-encima').addEventListener('change', (e) => api.guardarAjustes({ siempreEncima: e.target.checked }));
 $('#saludos').addEventListener('change', (e) => api.guardarAjustes({ saludosAleatorios: e.target.checked }));
 $('#inicio-windows').addEventListener('change', (e) => api.guardarAjustes({ iniciarConWindows: e.target.checked }));
+$('#horario-guardar').addEventListener('click', async () => {
+  await api.guardarAjustes({ horarioDescanso: { activo: $('#horario-activo').checked, inicio: $('#horario-inicio').value, fin: $('#horario-fin').value, ocultarPersonajes: $('#horario-ocultar').checked, silenciarAvisos: $('#horario-silenciar').checked } });
+  $('#horario-estado').textContent = 'Horario guardado.';
+});
 
 // ---------- Correo ----------
 
 const ESTADOS_CORREO = { conectado: 'Conectado', conectando: 'Conectando…', error: 'Error', desconectado: 'Desconectado' };
+
+function pintarAvisos() {
+  const ul = $('#lista-avisos'); if (!ul) return;
+  ul.innerHTML = '';
+  const lista = estado.historialAvisos || [];
+  if (!lista.length) { ul.innerHTML = '<li class="vacia">Todavía no hay avisos guardados.</li>'; return; }
+  for (const n of lista) {
+    const li = document.createElement('li'); li.className = n.leido ? 'aviso-leido' : 'aviso-nuevo';
+    const texto = document.createElement('span'); texto.className = 'texto'; texto.textContent = n.texto;
+    const meta = document.createElement('small'); meta.textContent = fecha(n.fecha) + (n.pospuestaHasta ? ' · pospuesto' : '');
+    const leer = document.createElement('button'); leer.textContent = n.leido ? 'Marcar nuevo' : 'Marcar leído'; leer.onclick = () => api.avisoMarcar({ id: n.id, leido: !n.leido });
+    const posponer = document.createElement('button'); posponer.textContent = 'Posponer 10 min'; posponer.onclick = () => api.avisoPosponer({ id: n.id, minutos: 10 });
+    li.append(texto, meta, leer, posponer); ul.appendChild(li);
+  }
+}
+$('#avisos-limpiar').addEventListener('click', async () => { if (confirm('¿Borrar todo el historial de avisos?')) await api.avisosLimpiar(); });
+
+function pintarCalendario() {
+  const c = estado.calendario; if (!c) return;
+  if (document.activeElement !== $('#cal-google-id')) $('#cal-google-id').value = c.google.clientId || '';
+  if (document.activeElement !== $('#cal-ms-id')) $('#cal-ms-id').value = c.microsoft.clientId || estado.correo?.outlookClientId || '';
+  $('#cal-google-estado').textContent = c.google.conectado ? 'Conectado: ' + c.google.correo : (c.google.error || 'No conectado.');
+  $('#cal-ms-estado').textContent = c.microsoft.conectado ? 'Conectado: ' + c.microsoft.correo : (c.microsoft.error || 'No conectado.');
+  $('#cal-google-quitar').disabled = !c.google.conectado;
+  $('#cal-google-cancelar').hidden = !c.google.login;
+  $('#cal-ms-quitar').disabled = !c.microsoft.conectado;
+  $('#cal-ms-login').hidden = !c.microsoft.login;
+  if (c.microsoft.login) { $('#cal-ms-codigo').textContent = c.microsoft.login.codigo; $('#cal-ms-abrir').dataset.url = c.microsoft.login.url; }
+  const ul = $('#lista-eventos'); ul.innerHTML = '';
+  if (!c.eventos.length) { ul.innerHTML = '<li class="vacia">No hay eventos próximos o todavía no se conectó un calendario.</li>'; return; }
+  for (const e of c.eventos) {
+    const li = document.createElement('li');
+    const texto = document.createElement('span'); texto.className = 'texto';
+    const titulo = document.createElement('strong'); titulo.textContent = e.titulo;
+    const info = document.createElement('small'); info.textContent = e.proveedor + ' · ' + new Date(e.inicio).toLocaleString('es-MX', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) + (e.lugar ? ' · ' + e.lugar : '');
+    texto.append(titulo, info); li.append(texto);
+    if (e.url) { const a = document.createElement('button'); a.textContent = 'Abrir'; a.onclick = () => api.abrirEnlace(e.url); li.append(a); }
+    ul.appendChild(li);
+  }
+}
+$('#cal-google-conectar').addEventListener('click', async () => {
+  $('#cal-google-conectar').disabled = true;
+  const r = await api.calendarioGoogleConectar({ clientId: $('#cal-google-id').value, clientSecret: $('#cal-google-secret').value });
+  $('#cal-google-conectar').disabled = false;
+  if (r.ok) { $('#cal-google-secret').value = ''; $('#cal-google-estado').textContent = 'Autoriza el acceso de solo lectura en el navegador.'; }
+  else $('#cal-google-estado').textContent = r.error;
+});
+$('#cal-ms-conectar').addEventListener('click', async () => { const r = await api.calendarioMicrosoftConectar($('#cal-ms-id').value); if (!r.ok) $('#cal-ms-estado').textContent = r.error; });
+$('#cal-google-cancelar').addEventListener('click', () => api.calendarioCancelar('google'));
+$('#cal-ms-cancelar').addEventListener('click', () => api.calendarioCancelar('microsoft'));
+$('#cal-google-quitar').addEventListener('click', () => api.calendarioDesconectar('google'));
+$('#cal-ms-quitar').addEventListener('click', () => api.calendarioDesconectar('microsoft'));
+$('#cal-actualizar').addEventListener('click', async () => { $('#cal-actualizado').textContent = 'Actualizando…'; const r = await api.calendarioActualizar(); $('#cal-actualizado').textContent = r.ok ? 'Eventos actualizados.' : r.error; });
 
 function pintarCorreo() {
   const c = estado.correo;

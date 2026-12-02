@@ -135,8 +135,42 @@ function programarBienestar() {
 
 let dormido = false;
 let proximaPlatica = 0;
+let silencioActual = null;
+
+function minutosDeHora(texto, respaldo) {
+  const m = /^(\d{2}):(\d{2})$/.exec(String(texto || ''));
+  if (!m || +m[1] > 23 || +m[2] > 59) return respaldo;
+  return +m[1] * 60 + +m[2];
+}
+function dentroDelHorario(fecha = new Date()) {
+  const h = datos.config.horarioDescanso;
+  if (!h?.activo) return false;
+  const inicio = minutosDeHora(h.inicio, 22 * 60), fin = minutosDeHora(h.fin, 7 * 60);
+  if (inicio === fin) return false;
+  const ahora = fecha.getHours() * 60 + fecha.getMinutes();
+  return inicio < fin ? ahora >= inicio && ahora < fin : ahora >= inicio || ahora < fin;
+}
+function finHorarioSilencio() {
+  const ahora = new Date();
+  if (!dentroDelHorario(ahora)) return Date.now();
+  const fin = minutosDeHora(datos.config.horarioDescanso.fin, 7 * 60);
+  const inicio = minutosDeHora(datos.config.horarioDescanso.inicio, 22 * 60);
+  const fecha = new Date(ahora);
+  if (inicio > fin && ahora.getHours() * 60 + ahora.getMinutes() >= inicio) fecha.setDate(fecha.getDate() + 1);
+  fecha.setHours(Math.floor(fin / 60), fin % 60, 0, 0);
+  return fecha.getTime();
+}
+function actualizarHorarioSilencio() {
+  const activo = dentroDelHorario();
+  if (silencioActual !== activo) {
+    silencioActual = activo;
+    ganchos?.descanso?.(activo);
+  }
+  return activo;
+}
 
 function revisarActividad() {
+  actualizarHorarioSilencio();
   const s = powerMonitor.getSystemIdleTime();
   if (!dormido && s >= 180) { dormido = true; ganchos.dormir(true); }
   else if (dormido && s < 5) { dormido = false; ganchos.dormir(false); }
@@ -154,8 +188,9 @@ function iniciar(g) {
   ganchos = g;
   programarRecordatorios();
   programarBienestar();
-  // Un vistazo cada 4 s es suficiente para dormir/despertar sin gastar CPU.
-  setInterval(revisarActividad, 4000);
+  actualizarHorarioSilencio();
+  // Revisa inactividad cada 15 s para reducir despertares periódicos del proceso.
+  setInterval(revisarActividad, 15000);
   powerMonitor.on('resume', () => { programarRecordatorios(); programarPomodoro(); });
   powerMonitor.on('unlock-screen', () => revisarActividad());
 }
@@ -164,5 +199,9 @@ module.exports = {
   iniciar, crearRecordatorio, cancelarRecordatorio,
   iniciarPomodoro, detenerPomodoro, estadoPomodoro,
   programarBienestar, estaDormido: () => dormido,
+  dentroDelHorario: () => dentroDelHorario(),
+  silenciarAvisos: () => dentroDelHorario() && !!datos.config.horarioDescanso.silenciarAvisos,
+  ocultarPersonajes: () => dentroDelHorario() && !!datos.config.horarioDescanso.ocultarPersonajes,
+  finHorarioSilencio, actualizarHorarioSilencio,
   adelantarPlatica: () => { proximaPlatica = Date.now(); },
 };
