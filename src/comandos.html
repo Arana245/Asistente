@@ -22,12 +22,26 @@
     <button data-accion="app"><span>🪟</span><span><b>Abrir una aplicación</b><small>Escribe su nombre</small></span></button>
     <button data-accion="sitio"><span>🌐</span><span><b>Abrir un sitio</b><small>Escribe su dirección</small></span></button>
     <button data-accion="nota"><span>📝</span><span><b>Crear una nota</b><small>Guardar una nota o pendiente</small></span></button>
-    <button data-accion="recordatorio"><span>⏰</span><span><b>Crear un recordatorio</b><small>Elegir mensaje y fecha</small></span></button>
+    <button data-accion="recordatorio"><span>⏰</span><span><b>Crear un recordatorio</b><small>Elegir mensaje, fecha y si se repite</small></span></button>
+    <button data-accion="zona"><span>✂️</span><span><b>Preguntar por una zona de la pantalla</b><small>Recortar una parte y preguntarle</small></span></button>
+    <button data-accion="resumen"><span>☀️</span><span><b>Resumen del día</b><small>Eventos, pendientes, clima y correos</small></span></button>
+    <button data-accion="descargas"><span>🗂️</span><span><b>Ordenar Descargas</b><small>Mover archivos a carpetas por tipo (pide confirmación)</small></span></button>
+    <button data-accion="monitor"><span>📈</span><span><b>Panel de rendimiento</b><small>Mostrar u ocultar CPU, memoria, disco, red y GPU</small></span></button>
+    <button data-accion="juegos"><span>🎲</span><span><b>Jugar algo</b><small>Trivia, adivinanzas, piedra-papel-tijera</small></span></button>
   </div>
   <form id="formulario" hidden>
     <label id="etiqueta"></label>
     <input id="valor" maxlength="1000" autocomplete="off">
     <label id="etiqueta-fecha" hidden>¿Cuándo quieres que te avise?<input id="cuando" type="datetime-local"></label>
+    <label id="etiqueta-repetir" hidden>¿Se repite?
+      <select id="repetir">
+        <option value="no">No, solo una vez</option>
+        <option value="diario">Cada día</option>
+        <option value="laborables">De lunes a viernes</option>
+        <option value="semanal">Cada semana</option>
+        <option value="mensual">Cada mes</option>
+      </select>
+    </label>
     <div class="botones"><button type="button" id="volver">Volver</button><button class="primario" id="ejecutar">Continuar</button></div>
   </form>
   <p id="resultado" aria-live="polite"></p>

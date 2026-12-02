@@ -236,3 +236,68 @@ html, body {
 .msg .herramienta { display: block; font-size: 12px; color: var(--texto-suave); font-style: italic; margin-bottom: 4px; }
 .msg .herramienta:last-child { margin-bottom: 0; }
 .msg.usuario .etiqueta-adjunto { display: block; font-size: 11px; opacity: .85; margin-bottom: 2px; }
+
+/* ---------- Herramientas del chat en 2 columnas ---------- */
+.herramientas-chat { display: grid; grid-template-columns: repeat(2, 26px); gap: 2px; }
+.herramientas-chat button { width: 26px; }
+
+/* ---------- Globo: textos largos y botón de acción ---------- */
+#globo-texto { white-space: pre-line; display: block; }
+#globo.largo { max-width: min(300px, calc(var(--ancho-personaje) - 12px)); right: 8%; }
+#globo.largo #globo-texto { max-height: 46vh; overflow-y: auto; }
+.globo-botones { display: flex; justify-content: flex-end; gap: 6px; }
+.globo-botones:has(button:not([hidden])) { margin-top: 8px; }
+#globo-ok { margin: 0; }
+#globo-accion {
+  border: 1px solid var(--rosa); border-radius: 8px; background: transparent; color: var(--rosa);
+  font: inherit; font-size: 12px; padding: 4px 10px; cursor: pointer;
+}
+
+/* ---------- Reacciones ---------- */
+#figura.celebrando { animation: celebrar 1.1s cubic-bezier(.3,.7,.4,1); }
+@keyframes celebrar {
+  0%   { transform: scale(1.04, .94); }
+  20%  { transform: translateY(-26px) scale(.97, 1.04) rotate(-3deg); }
+  40%  { transform: translateY(0) scale(1.05, .93); }
+  60%  { transform: translateY(-20px) scale(.98, 1.03) rotate(3deg); }
+  80%  { transform: translateY(0) scale(1.03, .96); }
+  100% { transform: none; }
+}
+#confeti { position: absolute; inset: 0 0 30% 0; pointer-events: none; overflow: visible; z-index: 2; }
+#confeti span {
+  position: absolute; top: 40%; font-size: 18px; opacity: 0;
+  animation: confeti 1.5s ease-out forwards;
+}
+@keyframes confeti {
+  0%   { opacity: 0; transform: translate(0, 0) scale(.6); }
+  15%  { opacity: 1; }
+  100% { opacity: 0; transform: translate(var(--dx, 0), -140px) scale(1.1) rotate(25deg); }
+}
+#figura.recibiendo #lienzo, #figura.recibiendo #imagen { filter: drop-shadow(0 0 10px rgba(232, 69, 124, .85)); }
+
+/* ---------- Adorno de temporada ---------- */
+#decoracion {
+  position: absolute; left: 4%; bottom: 0; z-index: 1;
+  font-size: clamp(22px, calc(var(--ancho-personaje) * .12), 54px);
+  line-height: 1; pointer-events: none;
+  filter: drop-shadow(0 2px 3px rgba(0,0,0,.25));
+}
+
+/* ---------- Juegos ---------- */
+.msg.juego strong { display: block; margin-bottom: 4px; }
+.juego-cuerpo p { margin: 4px 0; }
+.juego-opciones { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.juego-opciones button, .boton-en-mensaje {
+  border: 1px solid var(--borde); background: var(--panel); color: var(--texto);
+  border-radius: 999px; padding: 3px 10px; font: inherit; font-size: 12.5px; cursor: pointer;
+}
+.boton-en-mensaje { display: block; margin-top: 6px; }
+.juego-opciones button:hover:not(:disabled), .boton-en-mensaje:hover { border-color: var(--rosa); color: var(--rosa); }
+.juego-opciones button:disabled { cursor: default; opacity: .6; }
+.juego-opciones button.correcta { opacity: 1; border-color: #2e9a5f; background: #2e9a5f; color: #fff; }
+.juego-opciones button.incorrecta { opacity: 1; border-color: #d04a4a; color: #d04a4a; }
+.juego-entrada {
+  width: 100%; margin-top: 4px; border: 1px solid var(--borde); border-radius: 8px; padding: 5px 8px;
+  font: inherit; font-size: 13px; color: inherit; background: transparent; outline: none;
+}
+.juego-entrada:focus { border-color: var(--rosa); }

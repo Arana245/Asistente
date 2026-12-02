@@ -28,6 +28,76 @@ async function capturarPantalla(display, ventanasAOcultar = []) {
   }
 }
 
+// Captura a resolución completa (para recortar una zona después).
+async function capturarCompleta(display, ventanasAOcultar = []) {
+  const d = display || screen.getPrimaryDisplay();
+  const ancho = Math.round(d.size.width * d.scaleFactor), alto = Math.round(d.size.height * d.scaleFactor);
+  const visibles = ventanasAOcultar.filter(v => v && !v.isDestroyed() && v.isVisible());
+  visibles.forEach(v => v.setOpacity(0));
+  try {
+    await new Promise(r => setTimeout(r, 120));
+    const fuentes = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: ancho, height: alto } });
+    const fuente = fuentes.find(f => String(f.display_id) === String(d.id)) || fuentes[0];
+    if (!fuente) throw new Error('No se pudo capturar la pantalla.');
+    return fuente.thumbnail;
+  } finally {
+    visibles.forEach(v => { if (!v.isDestroyed()) v.setOpacity(1); });
+  }
+}
+
+// Recorta un rectángulo (en proporciones 0–1 de la imagen) y lo reduce a ≤ 1568 px.
+function recortar(imagen, { x, y, w, h }) {
+  const t = imagen.getSize();
+  const r = {
+    x: Math.max(0, Math.round(x * t.width)), y: Math.max(0, Math.round(y * t.height)),
+    width: Math.round(w * t.width), height: Math.round(h * t.height),
+  };
+  r.width = Math.min(r.width, t.width - r.x); r.height = Math.min(r.height, t.height - r.y);
+  if (r.width < 8 || r.height < 8) throw new Error('La zona elegida es demasiado pequeña.');
+  let img = imagen.crop(r);
+  const escala = Math.min(1, 1568 / Math.max(r.width, r.height));
+  if (escala < 1) img = img.resize({ width: Math.round(r.width * escala), height: Math.round(r.height * escala), quality: 'best' });
+  const s = img.getSize();
+  return { base64: img.toJPEG(85).toString('base64'), ancho: s.width, alto: s.height };
+}
+
+// ---------- Archivos soltados sobre el personaje ----------
+// Se convierten en un bloque listo para la IA: imagen, PDF o texto.
+
+const EXT_IMAGEN = /\.(png|jpe?g|webp|gif|bmp)$/i;
+const EXT_TEXTO = /\.(txt|md|markdown|csv|tsv|json|xml|html?|css|js|mjs|ts|tsx|jsx|py|java|c|cpp|h|cs|go|rs|rb|php|sql|ps1|sh|bat|ini|cfg|conf|toml|yaml|yml|log|srt|vtt)$/i;
+const MAX_PDF = 20 * 1024 * 1024;
+const MAX_TEXTO = 200 * 1024;
+
+async function prepararArchivo(ruta) {
+  const fs = require('fs');
+  const path = require('path');
+  const nombre = path.basename(ruta);
+  const st = await fs.promises.stat(ruta).catch(() => null);
+  if (!st?.isFile()) throw new Error(`"${nombre}" no es un archivo.`);
+  if (EXT_IMAGEN.test(nombre)) {
+    const { nativeImage } = require('electron');
+    let img = nativeImage.createFromPath(ruta);
+    if (img.isEmpty()) throw new Error(`No pude leer la imagen "${nombre}".`);
+    const t = img.getSize();
+    const escala = Math.min(1, 1568 / Math.max(t.width, t.height));
+    if (escala < 1) img = img.resize({ width: Math.round(t.width * escala), height: Math.round(t.height * escala), quality: 'best' });
+    return { tipo: 'imagen', nombre, bloque: { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: img.toJPEG(85).toString('base64') } }, miniatura: img.resize({ height: 56 }).toDataURL() };
+  }
+  if (/\.pdf$/i.test(nombre)) {
+    if (st.size > MAX_PDF) throw new Error(`"${nombre}" es muy grande (máximo 20 MB).`);
+    const data = (await fs.promises.readFile(ruta)).toString('base64');
+    return { tipo: 'pdf', nombre, bloque: { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data }, title: nombre.slice(0, 200) } };
+  }
+  if (EXT_TEXTO.test(nombre)) {
+    const buf = await fs.promises.readFile(ruta);
+    const texto = buf.subarray(0, MAX_TEXTO).toString('utf8');
+    const recortado = buf.length > MAX_TEXTO ? '\n[… archivo recortado por tamaño]' : '';
+    return { tipo: 'texto', nombre, bloque: { type: 'text', text: `<archivo nombre="${nombre.replace(/"/g, '')}">\n${texto}${recortado}\n</archivo>` } };
+  }
+  throw new Error(`Todavía no sé leer archivos como "${nombre}". Puedo con imágenes, PDF y archivos de texto.`);
+}
+
 // ---------- Portapapeles ----------
 
 // En versiones recientes de Electron readText puede devolver una promesa.
@@ -100,4 +170,4 @@ function buscarEnInternet(consulta) {
   return `Abrí la búsqueda de "${q}" en el navegador.`;
 }
 
-module.exports = { capturarPantalla, leerPortapapeles, abrirAplicacion, abrirSitio, buscarEnInternet, listarApps };
+module.exports = { capturarPantalla, capturarCompleta, recortar, prepararArchivo, leerPortapapeles, abrirAplicacion, abrirSitio, buscarEnInternet, listarApps };

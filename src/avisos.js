@@ -11,13 +11,40 @@ let ganchos = null; // { entregar(aviso), pomodoro(estado), dormir(bool), platic
 
 let temporizadorRecordatorios = null;
 
-function crearRecordatorio({ mensaje, cuando, personajeId }) {
+const REPETICIONES = ['diario', 'laborables', 'semanal', 'mensual'];
+const NOMBRES_REPETICION = { diario: 'cada día', laborables: 'de lunes a viernes', semanal: 'cada semana', mensual: 'cada mes' };
+const diasDelMes = (anio, mes) => new Date(anio, mes + 1, 0).getDate();
+
+// Siguiente vez (en el futuro) que toca un recordatorio que se repite.
+function siguienteFecha(r, desde = Date.now()) {
+  const d = new Date(r.cuando);
+  const diaMes = r.diaMes || d.getDate();
+  let vueltas = 0;
+  while (d.getTime() <= desde && vueltas++ < 2000) {
+    if (r.repetir === 'diario') d.setDate(d.getDate() + 1);
+    else if (r.repetir === 'laborables') { do d.setDate(d.getDate() + 1); while (d.getDay() === 0 || d.getDay() === 6); }
+    else if (r.repetir === 'semanal') d.setDate(d.getDate() + 7);
+    else if (r.repetir === 'mensual') {
+      const mes = d.getMonth() + 1, anio = d.getFullYear() + (mes > 11 ? 1 : 0), m = mes % 12;
+      d.setFullYear(anio, m, Math.min(diaMes, diasDelMes(anio, m)));
+    } else return null;
+  }
+  return d.getTime();
+}
+
+function crearRecordatorio({ mensaje, cuando, personajeId, repetir }) {
   const texto = String(mensaje || '').trim().slice(0, 300);
   if (!texto) throw new Error('El recordatorio necesita un mensaje.');
   if (!Number.isFinite(cuando)) throw new Error('No entendí la hora del recordatorio.');
-  if (cuando < Date.now() - 60000) throw new Error('Esa hora ya pasó.');
+  const rep = REPETICIONES.includes(repetir) ? repetir : null;
+  if (cuando < Date.now() - 60000) {
+    // Una hora ya pasada solo vale si se repite (p. ej. "cada día a las 8").
+    if (!rep) throw new Error('Esa hora ya pasó.');
+    cuando = siguienteFecha({ cuando, repetir: rep });
+  }
   if (cuando > Date.now() + 366 * 24 * 3600 * 1000) throw new Error('Solo puedo programar recordatorios para el próximo año.');
   const r = { id: datos.nuevoId('r'), mensaje: texto, cuando: Math.max(cuando, Date.now() + 1000), personajeId: personajeId || null, creado: Date.now() };
+  if (rep) { r.repetir = rep; r.diaMes = new Date(cuando).getDate(); }
   datos.config.recordatorios.push(r);
   datos.guardar();
   programarRecordatorios();
@@ -46,10 +73,13 @@ function revisarRecordatorios() {
   const ahora = Date.now();
   const vencidos = datos.config.recordatorios.filter(r => r.cuando <= ahora + 500);
   if (vencidos.length) {
-    datos.config.recordatorios = datos.config.recordatorios.filter(r => r.cuando > ahora + 500);
+    // Los que se repiten se reprograman; los demás se quitan.
+    for (const r of vencidos) if (r.repetir) r.cuandoAviso = r.cuando, r.cuando = siguienteFecha(r, ahora + 500);
+    datos.config.recordatorios = datos.config.recordatorios.filter(r => r.cuando && r.cuando > ahora + 500);
     datos.guardar();
     for (const r of vencidos) {
-      const atrasado = ahora - r.cuando > 5 * 60 * 1000;
+      const atrasado = ahora - (r.cuandoAviso || r.cuando) > 5 * 60 * 1000;
+      delete r.cuandoAviso;
       ganchos.entregar({
         tipo: 'recordatorio', personajeId: r.personajeId, persistente: true,
         texto: (atrasado ? '⏰ Tenías pendiente: ' : '⏰ ') + r.mensaje,
@@ -95,9 +125,10 @@ function cambiarFasePomodoro() {
   if (!pomodoro) return;
   if (pomodoro.fase === 'trabajo') {
     pomodoro.ciclos++;
+    ganchos.pomodoroCompletado?.(pomodoro.trabajo);
     pomodoro.fase = 'descanso';
     pomodoro.fin = Date.now() + pomodoro.descanso * 60000;
-    ganchos.entregar({ tipo: 'pomodoro', persistente: true, texto: `🍅 ¡Buen trabajo! Toca descansar ${pomodoro.descanso} minutos.` });
+    ganchos.entregar({ tipo: 'pomodoro', persistente: true, celebrar: true, accion: { texto: '🎲 Jugar algo', tipo: 'juegos' }, texto: `🍅 ¡Buen trabajo! Toca descansar ${pomodoro.descanso} minutos.` });
   } else {
     pomodoro.fase = 'trabajo';
     pomodoro.fin = Date.now() + pomodoro.trabajo * 60000;
@@ -169,11 +200,30 @@ function actualizarHorarioSilencio() {
   return activo;
 }
 
+const INTERVALO_ACTIVIDAD = 15; // segundos
+const fechaHoy = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+
+// Resumen de la mañana: la primera vez que usas la PC cada día, a partir de
+// la hora elegida (y fuera del horario de descanso).
+function revisarResumen(inactivo) {
+  const r = datos.config.resumenManana;
+  if (!r?.activo || inactivo > 30 || silencioActual) return;
+  const hoy = fechaHoy();
+  if (r.ultimo === hoy) return;
+  if (new Date().getHours() * 60 + new Date().getMinutes() < minutosDeHora(r.hora, 7 * 60)) return;
+  r.ultimo = hoy;
+  datos.guardar();
+  ganchos.resumenDiario?.();
+}
+
 function revisarActividad() {
   actualizarHorarioSilencio();
   const s = powerMonitor.getSystemIdleTime();
   if (!dormido && s >= 180) { dormido = true; ganchos.dormir(true); }
   else if (dormido && s < 5) { dormido = false; ganchos.dormir(false); }
+  // Tiempo frente a la PC: cuenta si hubo actividad en el último minuto.
+  if (s < 60) ganchos.activo?.(INTERVALO_ACTIVIDAD);
+  revisarResumen(s);
 
   if (datos.config.platicarEntreEllos && datos.config.enPantalla.length >= 2 && !dormido && s < 120) {
     if (!proximaPlatica) proximaPlatica = Date.now() + (20 + Math.random() * 25) * 60000;
@@ -190,13 +240,13 @@ function iniciar(g) {
   programarBienestar();
   actualizarHorarioSilencio();
   // Revisa inactividad cada 15 s para reducir despertares periódicos del proceso.
-  setInterval(revisarActividad, 15000);
+  setInterval(revisarActividad, INTERVALO_ACTIVIDAD * 1000);
   powerMonitor.on('resume', () => { programarRecordatorios(); programarPomodoro(); });
   powerMonitor.on('unlock-screen', () => revisarActividad());
 }
 
 module.exports = {
-  iniciar, crearRecordatorio, cancelarRecordatorio,
+  iniciar, crearRecordatorio, cancelarRecordatorio, NOMBRES_REPETICION,
   iniciarPomodoro, detenerPomodoro, estadoPomodoro,
   programarBienestar, estaDormido: () => dormido,
   dentroDelHorario: () => dentroDelHorario(),

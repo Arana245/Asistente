@@ -13,6 +13,8 @@
     <button data-seccion="ia">Inteligencia</button>
     <button data-seccion="memoria">Memoria</button>
     <button data-seccion="notas">Notas y recordatorios</button>
+    <button data-seccion="rutina">Rutina y clima</button>
+    <button data-seccion="estadisticas">Estadísticas</button>
     <button data-seccion="correo">Correo</button>
     <button data-seccion="calendario">Calendario</button>
     <button data-seccion="avisos">Centro de avisos</button>
@@ -42,7 +44,13 @@
               <input id="editor-nombre" maxlength="40">
             </label>
             <label>Personalidad
-              <textarea id="editor-personalidad" rows="4" maxlength="1500" placeholder="Ej.: Alegre y motivadora, le encanta el ejercicio y habla con frases cortas y emojis."></textarea>
+              <textarea id="editor-personalidad" rows="3" maxlength="1500" placeholder="Ej.: Alegre y motivadora, siempre ve el lado bueno de las cosas."></textarea>
+            </label>
+            <label>Forma de hablar
+              <input id="editor-estilo" maxlength="500" placeholder="Ej.: frases cortas, muchos emojis, le dice “jefa” al usuario">
+            </label>
+            <label>Temas que le encantan
+              <input id="editor-temas" maxlength="500" placeholder="Ej.: el ejercicio, la cocina mexicana, los gatos">
             </label>
             <p id="editor-aviso" class="aviso" hidden>Esta imagen no tiene fondo transparente, así que se verá con su fondo. Para un mejor efecto, quita el fondo (por ejemplo con la app Fotos de Windows) y agrégala de nuevo.</p>
             <div class="botones">
@@ -55,6 +63,15 @@
           <h3>Expresiones</h3>
           <p class="ayuda">Sube otras fotos del mismo personaje y cambiará de cara según lo que diga. Las que no subas usan la foto principal.</p>
           <div id="expresiones" class="rejilla-expresiones"></div>
+        </div>
+        <div>
+          <h3>Memoria propia</h3>
+          <p class="ayuda">Lo que solo este personaje sabe de ti (apodos, bromas, lo que platican). La memoria compartida está en la sección Memoria.</p>
+          <form id="form-memoria-propia" class="fila-agregar">
+            <input id="nuevo-dato-propio" placeholder="Ej.: Le puse de apodo “Luni”" maxlength="300">
+            <button class="primario">Agregar</button>
+          </form>
+          <ul id="lista-memoria-propia" class="lista"></ul>
         </div>
       </div>
     </section>
@@ -170,8 +187,54 @@
       <ul id="lista-notas" class="lista"></ul>
 
       <h2 class="separado">Recordatorios</h2>
-      <p class="ayuda">Créalos desde el chat: <i>“recuérdame en 20 minutos…”</i> o <i>“recuérdame mañana a las 9 llamar a…”</i>. Cuando llega la hora, el personaje camina hacia ti y también sale una notificación de Windows.</p>
+      <p class="ayuda">Créalos desde el chat: <i>“recuérdame en 20 minutos…”</i>, <i>“recuérdame mañana a las 9 llamar a…”</i> o repetidos: <i>“recuérdame cada lunes a las 8 sacar la basura”</i>. Cuando llega la hora, el personaje camina hacia ti y también sale una notificación de Windows.</p>
       <ul id="lista-recordatorios" class="lista"></ul>
+    </section>
+
+    <!-- Rutina y clima -->
+    <section id="rutina" class="seccion">
+      <h2>Resumen de la mañana</h2>
+      <p class="ayuda">La primera vez que usas la PC cada día, tu personaje te saluda con tus eventos, pendientes, recordatorios, el clima y los correos sin leer. Los lunes incluye cómo te fue la semana. Se arma en tu PC, sin usar la IA.</p>
+      <div class="tarjeta">
+        <label class="casilla"><input type="checkbox" id="resumen-activo"> Mostrar el resumen de la mañana</label>
+        <div class="fila-bienestar"><label>A partir de las<input type="time" id="resumen-hora"></label></div>
+        <div class="botones"><button id="resumen-guardar" class="primario">Guardar</button><button id="resumen-ahora">Mostrarlo ahora</button><span id="resultado-resumen" class="resultado"></span></div>
+      </div>
+
+      <h2 class="separado">Clima</h2>
+      <p class="ayuda">Pregúntale <i>“¿va a llover hoy?”</i> o <i>“¿cómo estará el fin de semana?”</i>. Usa Open-Meteo (gratis, sin cuenta); solo se envía la ubicación de la ciudad que elijas.</p>
+      <div class="tarjeta">
+        <p id="clima-actual" class="ayuda"></p>
+        <form id="form-clima" class="fila-agregar">
+          <input id="clima-ciudad" placeholder="Escribe tu ciudad, ej.: Mérida" autocomplete="off">
+          <button class="primario">Buscar</button>
+        </form>
+        <ul id="clima-resultados" class="lista"></ul>
+        <label class="casilla"><input type="checkbox" id="clima-alertas"> Avisarme si va a llover pronto o si hará mucho calor</label>
+        <div class="botones"><button id="clima-probar">Ver el clima ahora</button><span id="resultado-clima" class="resultado"></span></div>
+      </div>
+
+      <h2 class="separado">Fechas especiales</h2>
+      <div class="tarjeta">
+        <div class="fila-bienestar">
+          <span>Tu cumpleaños</span>
+          <select id="cumple-dia"><option value="">Día</option></select>
+          <select id="cumple-mes"><option value="">Mes</option></select>
+        </div>
+        <label class="casilla"><input type="checkbox" id="decoraciones"> Adornos de temporada junto al personaje (Navidad, Halloween, Día de Muertos, tu cumpleaños…)</label>
+        <div class="botones"><button id="fechas-guardar" class="primario">Guardar</button><span id="resultado-fechas" class="resultado"></span></div>
+      </div>
+    </section>
+
+    <!-- Estadísticas -->
+    <section id="estadisticas" class="seccion">
+      <h2>Estadísticas de concentración</h2>
+      <p class="ayuda">Tiempo frente a la PC, Pomodoros y pendientes terminados en los últimos 7 días. Todo se guarda solo en tu PC. También puedes preguntarle <i>“¿cómo me fue esta semana?”</i>.</p>
+      <div id="totales" class="totales"></div>
+      <div class="tarjeta">
+        <div id="grafica" class="grafica" role="img" aria-label="Tiempo frente a la PC por día"></div>
+        <p class="ayuda">Barras: tiempo frente a la PC. 🍅 Pomodoros · ☑ pendientes terminados.</p>
+      </div>
     </section>
 
     <!-- Correo -->
@@ -333,6 +396,19 @@
         <label class="casilla"><input type="checkbox" id="siempre-encima"> Mantener siempre encima de las demás ventanas</label>
         <label class="casilla"><input type="checkbox" id="saludos"> Mostrar mensajes de vez en cuando</label>
         <label class="casilla"><input type="checkbox" id="inicio-windows"> Abrir al iniciar Windows</label>
+        <label class="casilla"><input type="checkbox" id="monitor-visible"> Mostrar el panel de rendimiento (CPU, memoria, disco, red y GPU). Solo mide mientras está visible.</label>
+        <label class="casilla"><input type="checkbox" id="pantalla-completa"> Ocultarse cuando juegas, ves un video o presentas en pantalla completa (los avisos se guardan para después)</label>
+      </div>
+      <h2 class="separado">Actualizaciones</h2>
+      <div class="tarjeta">
+        <p id="estado-actualizacion" class="ayuda"></p>
+        <label class="casilla"><input type="checkbox" id="actualizar-auto"> Buscar e instalar actualizaciones automáticamente</label>
+        <div class="botones"><button id="actualizar-buscar">Buscar ahora</button><button id="actualizar-instalar" class="primario" hidden>Reiniciar y actualizar</button></div>
+      </div>
+      <h2 class="separado">Respaldo</h2>
+      <div class="tarjeta">
+        <p class="ayuda">Guarda en un archivo tus ajustes, memoria, notas, recordatorios, estadísticas, personajes y conversaciones, para cambiar de PC o por si algo falla. Las claves y cuentas conectadas no se incluyen (están cifradas con tu cuenta de Windows).</p>
+        <div class="botones"><button id="respaldo-exportar" class="primario">Crear respaldo…</button><button id="respaldo-importar">Restaurar respaldo…</button><span id="resultado-respaldo" class="resultado"></span></div>
       </div>
       <h2 class="separado">Horario de descanso</h2>
       <div class="tarjeta">

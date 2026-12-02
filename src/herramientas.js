@@ -12,11 +12,12 @@ const objeto = (props) => ({ type: 'object', properties: props, required: Object
 const DEFINICIONES = [
   {
     name: 'crear_recordatorio',
-    description: 'Programa un recordatorio. Usa en_minutos para "en X minutos/horas" o fecha_hora (hora local, formato AAAA-MM-DDTHH:MM) para una hora concreta. Llena solo uno; el otro va en null.',
+    description: 'Programa un recordatorio, de una vez o que se repite. Usa en_minutos para "en X minutos/horas" o fecha_hora (hora local, formato AAAA-MM-DDTHH:MM) para una hora concreta. Llena solo uno; el otro va en null. Para repetidos ("todos los lunes a las 8", "cada día a las 10", "el 15 de cada mes") pon fecha_hora con la primera vez y repetir.',
     input_schema: objeto({
       mensaje: texto('Qué hay que recordar, redactado para mostrárselo al usuario. Ej.: "Sacar la ropa de la lavadora".'),
       en_minutos: nulo('number', 'Minutos desde ahora.'),
       fecha_hora: nulo('string', 'Fecha y hora local AAAA-MM-DDTHH:MM.'),
+      repetir: { type: 'string', enum: ['no', 'diario', 'laborables', 'semanal', 'mensual'], description: '"no" si es de una sola vez; "laborables" es de lunes a viernes; "semanal" repite el mismo día de la semana.' },
     }),
   },
   { name: 'listar_recordatorios', description: 'Lista los recordatorios programados.', input_schema: objeto({}) },
@@ -47,7 +48,10 @@ const DEFINICIONES = [
   {
     name: 'recordar_dato',
     description: 'Guarda en la memoria a largo plazo un dato útil y duradero sobre el usuario (su nombre, gustos, trabajo, personas importantes, preferencias). Úsalo cuando el usuario cuente algo así o pida que lo recuerdes. No guardes datos sensibles como contraseñas o números de tarjetas.',
-    input_schema: objeto({ dato: texto('El dato en una frase corta, en tercera persona. Ej.: "Se llama Laura y es maestra de inglés".') }),
+    input_schema: objeto({
+      dato: texto('El dato en una frase corta, en tercera persona. Ej.: "Se llama Laura y es maestra de inglés".'),
+      solo_este_personaje: { type: 'boolean', description: 'true si es algo de tu relación con el usuario (bromas internas, apodos que te puso, lo que platican solo contigo); false si es un dato general que deben saber todos los personajes.' },
+    }),
   },
   {
     name: 'olvidar_dato',
@@ -96,6 +100,62 @@ const DEFINICIONES = [
     description: 'Lee el texto que el usuario copió (Ctrl+C). Úsala cuando diga "lo que copié", "el texto copiado" o similar.',
     input_schema: objeto({}),
   },
+  {
+    name: 'revisar_calendario',
+    description: 'Consulta los eventos de los calendarios conectados (Google y Outlook) para los próximos días. Úsala para "¿qué tengo hoy/mañana/esta semana?", "¿a qué hora es mi cita?".',
+    input_schema: objeto({ dias: nulo('number', 'Cuántos días revisar desde hoy (1 = solo hoy; máximo 7). Por defecto 1.') }),
+  },
+  {
+    name: 'consultar_clima',
+    description: 'Clima actual y pronóstico de la ciudad del usuario. Úsala para "¿va a llover?", "¿qué temperatura hace?", "¿cómo estará el fin de semana?".',
+    input_schema: objeto({ dias: nulo('number', 'Días de pronóstico (1 a 7). Por defecto 1.') }),
+  },
+  {
+    name: 'controlar_multimedia',
+    description: 'Controla la música o el video que suena en la PC y el volumen del sistema (como las teclas multimedia del teclado).',
+    input_schema: objeto({
+      accion: { type: 'string', enum: ['reproducir_pausar', 'siguiente', 'anterior', 'detener', 'subir_volumen', 'bajar_volumen', 'silenciar'], description: 'Qué hacer. "silenciar" alterna entre silencio y sonido.' },
+      veces: nulo('number', 'Para el volumen: cuántos pasos (cada paso es 2 %). Por defecto 5.'),
+    }),
+  },
+  {
+    name: 'abrir_carpeta',
+    description: 'Abre una carpeta en el Explorador: Descargas, Documentos, Escritorio, Imágenes, Música, Videos, o una ruta completa.',
+    input_schema: objeto({ carpeta: texto('Nombre de la carpeta ("Descargas") o ruta completa ("C:\\Users\\…").') }),
+  },
+  {
+    name: 'buscar_archivos',
+    description: 'Busca archivos o carpetas por nombre en las carpetas del usuario (Escritorio, Documentos, Descargas, Imágenes, Música, Videos y OneDrive). Devuelve rutas completas, las más recientes primero.',
+    input_schema: objeto({
+      texto: texto('Palabras del nombre del archivo, ej.: "factura octubre".'),
+      carpeta: nulo('string', 'Buscar solo en esta carpeta (ej.: "Descargas"). null para buscar en todas.'),
+    }),
+  },
+  {
+    name: 'abrir_archivo',
+    description: 'Abre un archivo con su programa predeterminado. Necesita la ruta completa (obtenla con buscar_archivos). No abre programas ni accesos directos.',
+    input_schema: objeto({ ruta: texto('Ruta completa del archivo.') }),
+  },
+  {
+    name: 'ordenar_descargas',
+    description: 'Ordena los archivos sueltos de la carpeta Descargas en subcarpetas por tipo (Imágenes, Documentos, Videos, Música, Comprimidos, Instaladores, Otros). La app le muestra al usuario una ventana para confirmar antes de mover nada. No borra archivos.',
+    input_schema: objeto({}),
+  },
+  {
+    name: 'deshacer_ordenar_descargas',
+    description: 'Regresa a Descargas los archivos que se movieron la última vez que se ordenó.',
+    input_schema: objeto({}),
+  },
+  {
+    name: 'estado_de_la_pc',
+    description: 'Mide el uso actual de la PC (CPU, memoria, disco, red y GPU, en %), como el Administrador de tareas. Úsala para "¿por qué está lenta mi PC?", "¿cuánta memoria estoy usando?". También puede mostrar u ocultar el panel de rendimiento en pantalla.',
+    input_schema: objeto({ panel: { type: 'string', enum: ['sin_cambio', 'mostrar', 'ocultar'], description: '"mostrar"/"ocultar" el panel flotante si el usuario lo pide; si no, "sin_cambio".' } }),
+  },
+  {
+    name: 'ver_estadisticas',
+    description: 'Estadísticas de concentración del usuario: tiempo frente a la PC, Pomodoros y pendientes terminados por día.',
+    input_schema: objeto({ dias: nulo('number', 'Cuántos días (1 a 30). Por defecto 7.') }),
+  },
 ];
 
 // Para Claude: herramientas estrictas y con streaming de entrada inmediato.
@@ -123,13 +183,13 @@ async function ejecutar(nombre, entrada, ctx) {
       if (typeof e.en_minutos === 'number' && e.en_minutos > 0) cuando = Date.now() + e.en_minutos * 60000;
       else if (typeof e.fecha_hora === 'string' && e.fecha_hora) cuando = new Date(e.fecha_hora).getTime();
       else throw new Error('Indica en_minutos o fecha_hora.');
-      const r = avisos.crearRecordatorio({ mensaje, cuando, personajeId: ctx.personajeId });
+      const r = avisos.crearRecordatorio({ mensaje, cuando, personajeId: ctx.personajeId, repetir: e.repetir });
       ctx.avisarCambio();
-      return `Recordatorio creado (id ${r.id}) para el ${fechaLegible(r.cuando)}.`;
+      return `Recordatorio creado (id ${r.id}) para el ${fechaLegible(r.cuando)}${r.repetir ? `, y se repetirá ${avisos.NOMBRES_REPETICION[r.repetir]}` : ''}.`;
     }
     case 'listar_recordatorios': {
       const l = [...datos.config.recordatorios].sort((a, b) => a.cuando - b.cuando);
-      return l.length ? l.map(r => `- [${r.id}] ${fechaLegible(r.cuando)}: ${r.mensaje}`).join('\n') : 'No hay recordatorios programados.';
+      return l.length ? l.map(r => `- [${r.id}] ${fechaLegible(r.cuando)}${r.repetir ? ` (🔁 ${avisos.NOMBRES_REPETICION[r.repetir]})` : ''}: ${r.mensaje}`).join('\n') : 'No hay recordatorios programados.';
     }
     case 'cancelar_recordatorio': {
       const ok = avisos.cancelarRecordatorio(cadena(e.id, 'id'));
@@ -157,7 +217,7 @@ async function ejecutar(nombre, entrada, ctx) {
       return ok ? 'Nota borrada.' : 'No encontré esa nota.';
     }
     case 'recordar_dato': {
-      const m = datos.recordarDato(cadena(e.dato, 'dato'));
+      const m = datos.recordarDato(cadena(e.dato, 'dato'), e.solo_este_personaje === true ? ctx.personajeId : null);
       ctx.avisarCambio();
       return m ? `Guardado en la memoria (id ${m.id}).` : 'Ese dato ya estaba en la memoria.';
     }
@@ -199,6 +259,41 @@ async function ejecutar(nombre, entrada, ctx) {
       const t = await sistema.leerPortapapeles();
       return t ? 'Texto copiado:\n' + t.slice(0, 20000) : 'El portapapeles no tiene texto.';
     }
+    case 'revisar_calendario': {
+      const calendario = require('./calendario');
+      const dias = typeof e.dias === 'number' && e.dias > 0 ? Math.min(7, Math.round(e.dias)) : 1;
+      return calendario.describir(dias);
+    }
+    case 'consultar_clima':
+      return require('./clima').describir(typeof e.dias === 'number' ? e.dias : 1);
+    case 'controlar_multimedia': {
+      const mapa = { reproducir_pausar: 'play', siguiente: 'siguiente', anterior: 'anterior', detener: 'detener', subir_volumen: 'subir', bajar_volumen: 'bajar', silenciar: 'silenciar' };
+      const tecla = mapa[e.accion];
+      if (!tecla) throw new Error('Acción no válida.');
+      const esVolumen = tecla === 'subir' || tecla === 'bajar';
+      const veces = esVolumen ? (typeof e.veces === 'number' && e.veces > 0 ? e.veces : 5) : 1;
+      require('./ayudante').tecla(tecla, veces);
+      return esVolumen ? `Volumen ${tecla === 'subir' ? 'subido' : 'bajado'} ${Math.min(25, Math.round(veces)) * 2} %.` : 'Listo.';
+    }
+    case 'abrir_carpeta':
+      return require('./archivos').abrirCarpeta(cadena(e.carpeta, 'carpeta'));
+    case 'buscar_archivos':
+      return require('./archivos').buscarArchivos(cadena(e.texto, 'texto'), typeof e.carpeta === 'string' && e.carpeta.trim() ? e.carpeta : null);
+    case 'abrir_archivo':
+      return require('./archivos').abrirArchivo(cadena(e.ruta, 'ruta'));
+    case 'ordenar_descargas':
+      return require('./archivos').ordenarDescargas(ctx.ventana);
+    case 'deshacer_ordenar_descargas':
+      return require('./archivos').deshacerOrden();
+    case 'estado_de_la_pc': {
+      if (e.panel === 'mostrar' || e.panel === 'ocultar') ctx.mostrarMonitor?.(e.panel === 'mostrar');
+      const m = await require('./ayudante').medidaActual();
+      const r = (v) => Math.round(v);
+      return `Uso actual: CPU ${r(m.cpu)} %, memoria ${r(m.memoria)} %, disco ${r(m.disco)} %, red ${r(m.red)} %, GPU ${r(m.gpu)} %.`
+        + (e.panel === 'mostrar' ? ' Panel de rendimiento visible.' : e.panel === 'ocultar' ? ' Panel de rendimiento oculto.' : '');
+    }
+    case 'ver_estadisticas':
+      return require('./estadisticas').describir(typeof e.dias === 'number' ? e.dias : 7);
     default:
       throw new Error('Herramienta desconocida: ' + nombre);
   }

@@ -1,5 +1,5 @@
 // Puente seguro entre las páginas y el proceso principal.
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 const escuchar = (canal) => (fn) => {
   const h = (_e, dato) => fn(dato);
@@ -34,6 +34,19 @@ contextBridge.exposeInMainWorld('asistente', {
   alPomodoro: escuchar('pomodoro'),
   alDecir: escuchar('decir'),
   alChatBorrado: escuchar('chat-borrado'),
+  alReaccion: escuchar('reaccion'),
+  alCaminarA: escuchar('caminar-a'),
+  alJuegos: escuchar('juegos'),
+  capturarZona: invocar('capturar-zona'),
+  // Archivos soltados sobre el personaje: se pasan sus rutas al proceso principal.
+  rutaDeArchivo: (archivo) => webUtils.getPathForFile(archivo),
+  soltarArchivos: invocar('archivos-soltados'),
+  triviaIA: invocar('trivia-ia'),
+  alRecorteImagen: escuchar('recorte-imagen'),
+  recorteListo: enviar('recorte-listo'),
+  alMedidas: escuchar('medidas'),
+  monitorMostrar: invocar('monitor-mostrar'),
+  monitorMenu: enviar('monitor-menu'),
 
   // chat
   enviar: invocar('chat-enviar'),
@@ -79,6 +92,15 @@ contextBridge.exposeInMainWorld('asistente', {
   avisoMarcar: invocar('aviso-marcar'),
   avisoPosponer: invocar('aviso-posponer'),
   avisosLimpiar: invocar('avisos-limpiar'),
+  climaBuscar: invocar('clima-buscar'),
+  climaElegir: invocar('clima-elegir'),
+  climaProbar: invocar('clima-probar'),
+  rutinaGuardar: invocar('rutina-guardar'),
+  resumenAhora: invocar('resumen-ahora'),
+  respaldoExportar: invocar('respaldo-exportar'),
+  respaldoImportar: invocar('respaldo-importar'),
+  actualizacionBuscar: invocar('actualizacion-buscar'),
+  actualizacionInstalar: invocar('actualizacion-instalar'),
   alCorreoError: escuchar('correo-error'),
   alIrA: escuchar('ir-a'),
 });

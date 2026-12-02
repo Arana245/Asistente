@@ -13,6 +13,7 @@ function mostrarModo(accion) {
   $('#etiqueta').textContent = defs[accion][0];
   $('#valor').placeholder = defs[accion][1];
   $('#etiqueta-fecha').hidden = accion !== 'recordatorio';
+  $('#etiqueta-repetir').hidden = accion !== 'recordatorio';
   $('#ejecutar').textContent = accion === 'app' || accion === 'sitio' ? 'Abrir' : accion === 'nota' ? 'Guardar' : 'Programar';
   if (accion === 'recordatorio') {
     const d = new Date(Date.now() + 30 * 60000); d.setMinutes(Math.ceil(d.getMinutes() / 5) * 5, 0, 0);
@@ -25,7 +26,7 @@ async function ejecutar(accion) {
   if (defs[accion]) {
     datos.texto = $('#valor').value.trim();
     if (!datos.texto) { $('#valor').focus(); return; }
-    if (accion === 'recordatorio') datos.cuando = new Date($('#cuando').value).getTime();
+    if (accion === 'recordatorio') { datos.cuando = new Date($('#cuando').value).getTime(); datos.repetir = $('#repetir').value; }
   }
   $('#ejecutar').disabled = true;
   const r = await api.comandoEjecutar(datos);

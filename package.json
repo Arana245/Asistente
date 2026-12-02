@@ -1,12 +1,14 @@
 {
   "name": "asistente-escritorio",
   "productName": "Asistente",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Asistente de escritorio con personajes",
   "author": "Asistente",
   "main": "src/main.js",
   "scripts": {
+    "prestart": "node nativo/compilar.js",
     "start": "electron .",
+    "predist": "node nativo/compilar.js",
     "dist": "electron-builder --win"
   },
   "license": "MIT",
@@ -18,6 +20,7 @@
   "dependencies": {
     "@anthropic-ai/sdk": "^1.16.0",
     "@huggingface/transformers": "^4.3.2",
+    "electron-updater": "^6.8.11",
     "imapflow": "^2.12.2",
     "mailparser": "^3.15.2",
     "openai": "^7.68.0"
@@ -51,7 +54,14 @@
     "asar": true,
     "compression": "normal",
     "win": {
-      "target": [{ "target": "nsis", "arch": ["x64"] }],
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
       "icon": "build/icon.png"
     },
     "nsis": {
@@ -63,6 +73,20 @@
       "shortcutName": "Asistente",
       "runAfterFinish": true,
       "deleteAppDataOnUninstall": false
-    }
+    },
+    "extraResources": [
+      {
+        "from": "nativo/ayudante.exe",
+        "to": "ayudante.exe"
+      }
+    ],
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "Arana245",
+        "repo": "Asistente",
+        "releaseType": "release"
+      }
+    ]
   }
 }

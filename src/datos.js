@@ -65,6 +65,15 @@ const POR_DEFECTO = {
     resumenIA: false,
     outlookClientId: '',
   },
+  clima: { ciudad: '', lat: null, lon: null, alertas: true, ultimoAviso: {} },
+  resumenManana: { activo: true, hora: '07:00', ultimo: '', ultimoSemanal: '' },
+  estadisticas: { dias: {} },
+  pantallaCompleta: { ocultar: true },
+  monitor: { visible: false, x: null, y: null },
+  decoraciones: true,
+  cumpleanos: '',           // 'MM-DD'
+  actualizaciones: { auto: true },
+  ultimoOrden: null,
 };
 
 let config = cargar();
@@ -79,6 +88,9 @@ function cargar() {
   c.calendario = { ...structuredClone(POR_DEFECTO.calendario), ...c.calendario };
   c.calendario.google = { ...structuredClone(POR_DEFECTO.calendario.google), ...c.calendario.google };
   c.calendario.microsoft = { ...structuredClone(POR_DEFECTO.calendario.microsoft), ...c.calendario.microsoft };
+  for (const k of ['clima', 'resumenManana', 'estadisticas', 'pantallaCompleta', 'actualizaciones', 'monitor']) {
+    c[k] = { ...structuredClone(POR_DEFECTO[k]), ...(c[k] || {}) };
+  }
   c.historialAvisos ||= [];
   c.calendario.notificados ||= [];
   // Migración desde la primera versión (un solo personaje activo).
@@ -99,6 +111,14 @@ function guardar(inmediato) {
     fs.renameSync(tmp, ARCHIVO_CONFIG);
   };
   if (inmediato) escribir(); else temporizadorGuardar = setTimeout(escribir, 300);
+}
+
+// Sustituye toda la configuración (restaurar un respaldo) y la guarda ya.
+function reemplazarConfig(nueva) {
+  fs.writeFileSync(ARCHIVO_CONFIG + '.tmp', JSON.stringify(nueva, null, 2));
+  fs.renameSync(ARCHIVO_CONFIG + '.tmp', ARCHIVO_CONFIG);
+  config = cargar();
+  conversaciones.clear();
 }
 
 const nuevoId = (prefijo) => prefijo + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
@@ -243,16 +263,21 @@ function personajePublico(p) {
   if (!p) return null;
   const expresiones = {};
   for (const [k, a] of Object.entries(p.expresiones || {})) expresiones[k] = urlImagen(a);
-  return { id: p.id, nombre: p.nombre, personalidad: p.personalidad, transparente: p.transparente, url: urlImagen(p.archivo), expresiones };
+  return { id: p.id, nombre: p.nombre, personalidad: p.personalidad, estilo: p.estilo || '', temas: p.temas || '', transparente: p.transparente, url: urlImagen(p.archivo), expresiones };
 }
 
 // ---------- Memoria (datos sobre el usuario) ----------
+// personajeId vacío = memoria compartida por todos los personajes.
 
-function recordarDato(texto) {
+function memoriaDe(personajeId) {
+  return config.memoria.filter(m => !m.personajeId || m.personajeId === personajeId);
+}
+
+function recordarDato(texto, personajeId = null) {
   const t = String(texto || '').trim().slice(0, 300);
   if (!t) throw new Error('El dato está vacío.');
-  if (config.memoria.some(m => m.texto.toLowerCase() === t.toLowerCase())) return null;
-  const m = { id: nuevoId('m'), texto: t, fecha: Date.now() };
+  if (config.memoria.some(m => m.texto.toLowerCase() === t.toLowerCase() && (m.personajeId || null) === (personajeId || null))) return null;
+  const m = { id: nuevoId('m'), texto: t, fecha: Date.now(), ...(personajeId ? { personajeId } : {}) };
   config.memoria.push(m);
   if (config.memoria.length > 200) config.memoria.shift();
   guardar();
@@ -275,11 +300,16 @@ function agregarNota(texto, tipo = 'nota') {
   guardar();
   return n;
 }
+// Se llama al terminar un pendiente (estadísticas y celebración).
+const ganchos = { tareaTerminada: null };
+
 function marcarNota(id, hecho) {
   const n = config.notas.find(x => x.id === id);
   if (!n) return false;
+  const antes = n.hecho;
   n.hecho = !!hecho;
   guardar();
+  if (n.hecho && !antes && n.tipo === 'pendiente') ganchos.tareaTerminada?.(n);
   return true;
 }
 function borrarNota(id) {
@@ -317,6 +347,7 @@ function quitarImagenes(mensajes) {
     if (!Array.isArray(m.content)) return m;
     const content = m.content.map(b => {
       if (b.type === 'image') return { type: 'text', text: '[imagen omitida]' };
+      if (b.type === 'document') return { type: 'text', text: `[documento omitido: ${b.title || 'PDF'}]` };
       if (b.type === 'tool_result' && Array.isArray(b.content)) {
         return { ...b, content: b.content.map(c => c.type === 'image' ? { type: 'text', text: '[imagen omitida]' } : c) };
       }
@@ -394,9 +425,9 @@ function historialVisible(id) {
 }
 
 module.exports = {
-  DATOS, DIR_PERSONAJES, EXPRESIONES,
+  DATOS, DIR_PERSONAJES, DIR_CONVERSACIONES, EXPRESIONES,
   get config() { return config; },
-  guardar, nuevoId,
+  guardar, nuevoId, reemplazarConfig, ganchos, memoriaDe,
   leerApiKey, guardarApiKey, leerClaveOpenAI, guardarClaveOpenAI, cifrar, descifrar,
   leerCredencialesChatGPT, guardarCredencialesChatGPT, borrarCredencialesChatGPT, obtenerHostIdChatGPT,
   buscarPersonaje, agregarPersonaje, eliminarPersonaje, sembrarIniciales, guardarImagen, borrarImagen, personajePublico, urlImagen,

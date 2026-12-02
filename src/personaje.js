@@ -18,7 +18,10 @@ const imagen = $('#imagen');
 const globo = $('#globo');
 const globoTexto = $('#globo-texto');
 const globoOk = $('#globo-ok');
+const globoAccion = $('#globo-accion');
 const zzz = $('#zzz');
+const confeti = $('#confeti');
+const decoracion = $('#decoracion');
 const insigniaPomodoro = $('#pomodoro');
 const cajaAdjuntos = $('#adjuntos');
 const sugerencia = $('#sugerencia');
@@ -142,6 +145,33 @@ async function aplicarEstado(nuevo) {
     Object.values(p.expresiones || {}).forEach(u => cargarRecurso(u).catch(() => {}));
   }
   actualizarPomodoro(nuevo.pomodoro);
+  pintarDecoracion();
+}
+
+// ---------- Decoraciones de temporada ----------
+// Un adorno pequeño junto a los pies (no se mueve con la animación, así que
+// no puede desacomodarse). Se revisa al cambiar el estado y a medianoche.
+
+function adornoDeHoy() {
+  const d = new Date(), m = d.getMonth() + 1, dia = d.getDate();
+  const mmdd = `${String(m).padStart(2, '0')}-${String(dia).padStart(2, '0')}`;
+  if (estado?.cumpleanos && estado.cumpleanos === mmdd) return '🎂';
+  if ((m === 12 && dia === 31) || (m === 1 && dia === 1)) return '🎆';
+  if (m === 12 || (m === 1 && dia <= 6)) return '🎄';
+  if (m === 2 && dia === 14) return '💝';
+  if (m === 9 && dia >= 15 && dia <= 16) return '🇲🇽';
+  if (m === 10 && dia >= 25) return '🎃';
+  if (m === 11 && dia <= 2) return '🌼';
+  return '';
+}
+let temporizadorDecoracion = null;
+function pintarDecoracion() {
+  const adorno = estado?.decoraciones ? adornoDeHoy() : '';
+  decoracion.textContent = adorno;
+  decoracion.hidden = !adorno;
+  clearTimeout(temporizadorDecoracion);
+  const manana = new Date(); manana.setHours(24, 0, 30, 0);
+  temporizadorDecoracion = setTimeout(pintarDecoracion, manana - Date.now());
 }
 
 api.obtenerEstado().then((e) => {
@@ -181,9 +211,25 @@ function programarAccion(ms) {
   temporizadorAccion = setTimeout(accionAleatoria, ms ?? 8000 + Math.random() * 16000);
 }
 
+let ultimoBostezo = 0;
+function esDeNoche() { const h = new Date().getHours(); return h >= 23 || h < 5; }
+
+// De noche, de vez en cuando bosteza (como mucho cada 40 minutos).
+function bostezar() {
+  ultimoBostezo = Date.now();
+  inclinarExtra = -0.2;
+  setTimeout(() => { inclinarExtra = 0.12; }, 900);
+  setTimeout(() => { inclinarExtra = 0; }, 1900);
+  if (estado?.saludosAleatorios) {
+    const frases = ['🥱 Ya es tarde… ¿no deberías descansar?', '🥱 *bostezo* Uy, qué sueño…', '🥱 La noche está tranquila. No te desveles mucho.'];
+    mostrarGlobo(frases[Math.floor(Math.random() * frases.length)], 5000);
+  }
+}
+
 function accionAleatoria() {
   if (estado?.ahorro) { programarAccion(45000 + Math.random() * 30000); return; }
   if (libre()) {
+    if (esDeNoche() && Date.now() - ultimoBostezo > 40 * 60000 && Math.random() < 0.3) { bostezar(); programarAccion(); return; }
     const r = Math.random();
     if (estado?.pasear && !estado?.ahorro && r < 0.5) { caminar(); return; }
     if (r < 0.8) mirarAlrededor();
@@ -313,9 +359,12 @@ function despertar(saludar = true) {
 
 api.alDormir((d) => d ? dormir() : despertar());
 
-api.alCursor(({ dx, dy }) => {
+api.alCursor(({ dx, dy, lx, ly }) => {
   const d = Math.hypot(dx, dy);
-  inclinarCursor = d < 420 && d > 30 ? Math.max(-1, Math.min(1, dx / 420)) * 0.35 : 0;
+  inclinarCursor = !estado?.ahorro && d < 420 && d > 30 ? Math.max(-1, Math.min(1, dx / 420)) * 0.35 : 0;
+  // Cursor sobre la figura: se deja de ignorar el ratón. Así funciona soltar
+  // archivos encima (durante un arrastre la página no recibe mousemove).
+  if (lx !== undefined && ignorando && !arrastre && sobreFigura(lx, ly)) fijarIgnorar(false);
 });
 
 // La pose cambia con menos frecuencia cuando está quieta; mantiene respuesta
@@ -348,11 +397,55 @@ api.alAviso(async (aviso) => {
       await caminarA(destino, 160);
     }
   }
-  saltito();
-  ponerExpresion('saludo');
-  volverANormalLuego(6000);
-  if (!chat.hidden) agregarMensaje('asistente', markdown(aviso.texto));
-  else mostrarGlobo(aviso.texto, aviso.persistente ? 0 : 9000, aviso.persistente);
+  if (aviso.celebrar) celebrar();
+  else { saltito(); ponerExpresion('saludo'); volverANormalLuego(6000); }
+  if (!chat.hidden) {
+    const div = agregarMensaje('asistente', markdown(aviso.texto));
+    if (aviso.accion?.tipo === 'juegos') {
+      const b = document.createElement('button'); b.className = 'boton-en-mensaje'; b.textContent = aviso.accion.texto;
+      b.onclick = () => juegos.menu();
+      div.appendChild(b);
+    }
+  } else mostrarGlobo(aviso.texto, aviso.persistente ? 0 : 9000, aviso.persistente, aviso.accion);
+});
+
+// ---------- Reacciones ----------
+
+const EMOJIS_CONFETI = ['🎉', '✨', '⭐', '💖', '🎊'];
+function celebrar(texto) {
+  if (modo === 'durmiendo') despertar(false);
+  if (modo === 'caminando') detener();
+  ponerExpresion('alegria');
+  volverANormalLuego(5000);
+  reiniciarClase(figura, 'celebrando', 1150);
+  // Confeti: pocos elementos con animación CSS, se quitan al terminar.
+  if (!estado?.ahorro) {
+    confeti.innerHTML = '';
+    for (let i = 0; i < 10; i++) {
+      const s = document.createElement('span');
+      s.textContent = EMOJIS_CONFETI[i % EMOJIS_CONFETI.length];
+      s.style.left = (10 + Math.random() * 80) + '%';
+      s.style.animationDelay = (Math.random() * 0.35) + 's';
+      s.style.setProperty('--dx', (Math.random() * 60 - 30) + 'px');
+      confeti.appendChild(s);
+    }
+    clearTimeout(confeti._t);
+    confeti._t = setTimeout(() => { confeti.innerHTML = ''; }, 2000);
+  }
+  if (texto) mostrarGlobo(texto, 3500);
+}
+
+api.alReaccion(({ tipo, texto }) => {
+  if (tipo === 'celebrar') celebrar(texto);
+  else if (tipo === 'saludar') { despertar(false); saltito(); ponerExpresion('saludo'); volverANormalLuego(4000); }
+  else if (tipo === 'capturar-zona') capturarZona();
+});
+
+// Camina hacia otro personaje para platicar.
+api.alCaminarA(({ x, velocidad }) => {
+  if (!chat.hidden || arrastre || modo === 'durmiendo' || enviando) return;
+  detener();
+  caminarA(x, velocidad || 120);
 });
 
 api.alDecir(({ texto, haciaX }) => {
@@ -455,13 +548,23 @@ window.addEventListener('contextmenu', (e) => {
 // ---------- Globo ----------
 
 // ms = 0 y persistente: se queda hasta que el usuario pulse "Entendido".
-function mostrarGlobo(texto, ms = 6000, persistente = false) {
+// accion (opcional): botón extra, p. ej. { texto: '🎲 Jugar algo', tipo: 'juegos' }.
+const colaAvisos = []; // avisos importantes que esperan a que se cierre el actual
+function mostrarGlobo(texto, ms = 6000, persistente = false, accion = null) {
   if (!chat.hidden) return;
   if (modo === 'durmiendo' && !persistente) return;
-  if (globo.classList.contains('persistente') && !persistente) return; // no tapar un aviso
+  if (globo.classList.contains('persistente') && !globo.hidden) {
+    if (!persistente) return; // no tapar un aviso
+    colaAvisos.push([texto, ms, persistente, accion]); // se muestra al pulsar "Entendido"
+    return;
+  }
   globoTexto.textContent = texto;
   globo.classList.toggle('persistente', persistente);
+  globo.classList.toggle('largo', texto.length > 140);
   globoOk.hidden = !persistente;
+  globoAccion.hidden = !accion;
+  globoAccion.textContent = accion?.texto || '';
+  globoAccion.dataset.tipo = accion?.tipo || '';
   globo.hidden = false;
   clearTimeout(temporizadorGlobo);
   if (!persistente) temporizadorGlobo = setTimeout(cerrarGlobo, ms);
@@ -470,8 +573,15 @@ function cerrarGlobo() {
   globo.hidden = true;
   globo.classList.remove('persistente');
   fijarIgnorar(true);
+  if (colaAvisos.length) setTimeout(() => { if (globo.hidden && chat.hidden) mostrarGlobo(...colaAvisos.shift()); }, 450);
 }
 globoOk.addEventListener('click', (e) => { e.stopPropagation(); cerrarGlobo(); saltito(); });
+globoAccion.addEventListener('click', async (e) => {
+  e.stopPropagation();
+  const tipo = globoAccion.dataset.tipo;
+  cerrarGlobo();
+  if (tipo === 'juegos') { await abrirChat(); juegos.menu(); }
+});
 globo.addEventListener('click', () => { if (!globo.classList.contains('persistente')) { cerrarGlobo(); abrirChat(); } });
 
 function programarSaludo() {
@@ -501,6 +611,8 @@ async function abrirChat() {
   chat.hidden = false;
   voltearHacia(1);
   if (!historialCargado) await cargarHistorial();
+  // Avisos que esperaban turno: se pasan al chat.
+  while (colaAvisos.length) agregarMensaje('asistente', markdown(colaAvisos.shift()[0]));
   if (!mensajes.children.length) mostrarVacio();
   mensajes.scrollTop = mensajes.scrollHeight;
   api.enfocar();
@@ -528,7 +640,8 @@ async function cargarHistorial() {
 function mostrarVacio() {
   const nombre = estado?.personaje?.nombre || 'tu asistente';
   mensajes.innerHTML = `<div class="vacio">Escríbele a <b>${escapar(nombre)}</b> lo que necesites.<br><br>
-    Ejemplos: <i>“recuérdame en 20 minutos sacar la ropa”</i>, <i>“anota que mañana pago la luz”</i>, <i>“abre Spotify”</i> o <i>“¿qué ves en mi pantalla?”</i></div>`;
+    Ejemplos: <i>“¿qué tengo hoy?”</i>, <i>“recuérdame cada lunes a las 8 sacar la basura”</i>, <i>“¿va a llover?”</i>, <i>“pausa la música”</i> o <i>“busca el PDF de la factura”</i>.<br><br>
+    También puedes soltar un archivo sobre mí o jugar con 🎲.</div>`;
 }
 
 function limpiarChat() {
@@ -552,10 +665,20 @@ document.addEventListener('keydown', (e) => {
 
 // ---------- Portapapeles y captura de pantalla ----------
 
-const adjuntos = { portapapeles: null, captura: null };
+const adjuntos = { portapapeles: null, captura: null, archivos: [] };
+const ICONOS_ARCHIVO = { pdf: '📕', texto: '📄', imagen: '🖼️' };
 
 function pintarAdjuntos() {
   cajaAdjuntos.innerHTML = '';
+  for (const a of adjuntos.archivos) {
+    const d = document.createElement('div');
+    d.className = 'adjunto';
+    d.innerHTML = (a.miniatura ? '<img alt="">' : ICONOS_ARCHIVO[a.tipo] || '📎') + ' <span></span><button title="Quitar">✕</button>';
+    if (a.miniatura) d.querySelector('img').src = a.miniatura;
+    d.querySelector('span').textContent = a.nombre;
+    d.querySelector('button').onclick = () => { adjuntos.archivos = adjuntos.archivos.filter(x => x !== a); pintarAdjuntos(); };
+    cajaAdjuntos.appendChild(d);
+  }
   if (adjuntos.portapapeles) {
     const d = document.createElement('div');
     d.className = 'adjunto';
@@ -573,25 +696,84 @@ function pintarAdjuntos() {
     cajaAdjuntos.appendChild(d);
   }
 }
-function quitarAdjuntos() { adjuntos.portapapeles = null; adjuntos.captura = null; pintarAdjuntos(); }
+function quitarAdjuntos() { adjuntos.portapapeles = null; adjuntos.captura = null; adjuntos.archivos = []; pintarAdjuntos(); }
+
+// Botones de la sugerencia según lo adjuntado (texto copiado o archivo).
+const ACCIONES_SUGERENCIA = {
+  portapapeles: [['Resumir', 'Resume este texto.'], ['Traducir', 'Traduce este texto (al español si está en otro idioma, o al inglés si está en español).'], ['Corregir', 'Corrige la ortografía y la redacción de este texto. Devuelve solo el texto corregido.'], ['Explicar', 'Explícame este texto de forma sencilla.']],
+  archivo: [['Resumir', 'Resume este archivo.'], ['Traducir', 'Traduce el contenido de este archivo (al español si está en otro idioma, o al inglés si está en español).'], ['Explicar', 'Explícame este archivo de forma sencilla.'], ['¿Qué es?', '¿Qué es esto y qué debería saber al respecto?']],
+};
+function prepararSugerencia(modo, vista) {
+  sugerencia.dataset.modo = modo;
+  $('#sug-vista').textContent = vista;
+  const cont = sugerencia.querySelector('.sug-acciones');
+  cont.innerHTML = '';
+  for (const [etiqueta, accion] of ACCIONES_SUGERENCIA[modo]) {
+    const b = document.createElement('button'); b.dataset.accion = accion; b.textContent = etiqueta; cont.appendChild(b);
+  }
+  const x = document.createElement('button'); x.className = 'cerrar-sug'; x.title = 'Ignorar'; x.textContent = '✕'; cont.appendChild(x);
+  sugerencia.querySelector('.sug-texto').firstChild.textContent = modo === 'archivo' ? '📎 ' : '📋 ';
+  sugerencia.hidden = false;
+}
 
 async function ofrecerPortapapeles() {
+  if (adjuntos.archivos.length) return; // ya se ofrecieron acciones para el archivo
   const t = await api.leerPortapapeles();
   if (!t || t.length < 3 || t === ultimoPortapapelesOfrecido) { sugerencia.hidden = true; return; }
   sugerencia.dataset.texto = t;
-  $('#sug-vista').textContent = 'Copiaste: “' + t.replace(/\s+/g, ' ').slice(0, 70) + (t.length > 70 ? '…”' : '”');
-  sugerencia.hidden = false;
+  prepararSugerencia('portapapeles', 'Copiaste: “' + t.replace(/\s+/g, ' ').slice(0, 70) + (t.length > 70 ? '…”' : '”'));
 }
 
 sugerencia.addEventListener('click', (e) => {
   const b = e.target.closest('button');
   if (!b) return;
-  ultimoPortapapelesOfrecido = sugerencia.dataset.texto;
   sugerencia.hidden = true;
+  if (sugerencia.dataset.modo === 'archivo') {
+    if (!b.classList.contains('cerrar-sug')) enviarMensaje(b.dataset.accion);
+    return;
+  }
+  ultimoPortapapelesOfrecido = sugerencia.dataset.texto;
   if (b.classList.contains('cerrar-sug')) return;
   adjuntos.portapapeles = sugerencia.dataset.texto;
   pintarAdjuntos();
   enviarMensaje(b.dataset.accion);
+});
+
+// ---------- Soltar archivos sobre el personaje o el chat ----------
+
+const tieneArchivos = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
+let profundidadArrastre = 0;
+window.addEventListener('dragenter', (e) => {
+  if (!tieneArchivos(e)) return;
+  e.preventDefault();
+  profundidadArrastre++;
+  figura.classList.add('recibiendo');
+});
+window.addEventListener('dragover', (e) => { if (tieneArchivos(e)) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; } });
+window.addEventListener('dragleave', (e) => {
+  if (!tieneArchivos(e)) return;
+  if (--profundidadArrastre <= 0) { profundidadArrastre = 0; figura.classList.remove('recibiendo'); if (chat.hidden) fijarIgnorar(true); }
+});
+window.addEventListener('drop', async (e) => {
+  if (!tieneArchivos(e)) return;
+  e.preventDefault();
+  profundidadArrastre = 0;
+  figura.classList.remove('recibiendo');
+  const rutas = [...e.dataTransfer.files].map(f => api.rutaDeArchivo(f)).filter(Boolean);
+  if (!rutas.length) return;
+  saltito();
+  ponerExpresion('sorpresa');
+  volverANormalLuego(4000);
+  await abrirChat();
+  const res = await api.soltarArchivos(rutas);
+  const buenos = res.filter(r => r.id);
+  for (const r of res) if (r.error) agregarMensaje('error', escapar(r.error));
+  if (!buenos.length) return;
+  adjuntos.archivos.push(...buenos);
+  pintarAdjuntos();
+  prepararSugerencia('archivo', buenos.length === 1 ? buenos[0].nombre : `${buenos.length} archivos`);
+  entrada.placeholder = '¿Qué hago con esto?';
+  entrada.focus();
 });
 
 $('#btn-portapapeles').addEventListener('click', async () => {
@@ -615,6 +797,34 @@ $('#btn-pantalla').addEventListener('click', async () => {
   api.enfocar();
   entrada.focus();
 });
+
+async function capturarZona() {
+  if (chat.hidden) await abrirChat();
+  try {
+    const r = await api.capturarZona();
+    if (r) {
+      adjuntos.captura = r;
+      pintarAdjuntos();
+      if (!entrada.value) entrada.placeholder = '¿Qué quieres saber de esta zona?';
+    }
+  } catch (e) {
+    agregarMensaje('error', 'No se pudo capturar la zona: ' + escapar(e.message || String(e)));
+  }
+  api.enfocar();
+  entrada.focus();
+}
+$('#btn-zona').addEventListener('click', capturarZona);
+
+// ---------- Juegos ----------
+
+const juegos = Juegos.crear({
+  agregarMensaje,
+  expresion: (x) => { ponerExpresion(x); volverANormalLuego(5000); },
+  celebrar: (t) => celebrar(t),
+  api,
+});
+$('#btn-juegos').addEventListener('click', () => juegos.menu());
+api.alJuegos(async () => { await abrirChat(); juegos.menu(); });
 
 // ---------- Dictado por voz ----------
 
@@ -688,6 +898,10 @@ const NOMBRES_HERRAMIENTAS = {
   iniciar_pomodoro: '🍅 Iniciando Pomodoro…', detener_pomodoro: '🍅 Deteniendo Pomodoro…',
   abrir_aplicacion: '🚀 Abriendo aplicación…', abrir_sitio: '🌐 Abriendo página…', buscar_en_internet: '🔎 Buscando…',
   ver_pantalla: '📷 Mirando tu pantalla…', leer_portapapeles: '📋 Leyendo lo que copiaste…',
+  revisar_correos: '📧 Revisando tus correos…', revisar_calendario: '📅 Revisando tu agenda…', consultar_clima: '🌤️ Viendo el clima…',
+  controlar_multimedia: '🎵 Controlando la música…', abrir_carpeta: '📁 Abriendo carpeta…', buscar_archivos: '🔎 Buscando archivos…',
+  abrir_archivo: '📄 Abriendo archivo…', ordenar_descargas: '🗂️ Preparando el orden de Descargas…', deshacer_ordenar_descargas: '🗂️ Deshaciendo el orden…',
+  ver_estadisticas: '📊 Revisando tus estadísticas…', estado_de_la_pc: '📈 Midiendo tu PC…',
 };
 
 let burbujaActual = null;
@@ -713,16 +927,17 @@ formulario.addEventListener('submit', (e) => {
 
 async function enviarMensaje(texto) {
   if (enviando) return;
-  if (!texto && !adjuntos.portapapeles && !adjuntos.captura) return;
-  if (!texto) texto = adjuntos.captura ? '¿Qué ves en esta captura?' : 'Mira este texto.';
+  if (!texto && !adjuntos.portapapeles && !adjuntos.captura && !adjuntos.archivos.length) return;
+  if (!texto) texto = adjuntos.captura ? '¿Qué ves en esta captura?' : adjuntos.archivos.length ? 'Mira este archivo.' : 'Mira este texto.';
   entrada.value = '';
   entrada.placeholder = 'Escribe un mensaje…';
   autoAltura();
   sugerencia.hidden = true;
 
-  const etiquetas = [adjuntos.portapapeles && '📋 texto copiado', adjuntos.captura && '📷 captura de pantalla'].filter(Boolean);
-  agregarMensaje('usuario', (etiquetas.length ? `<span class="etiqueta-adjunto">${etiquetas.join(' · ')}</span>` : '') + escapar(texto));
-  const envio = { texto, adjuntos: { portapapeles: adjuntos.portapapeles, captura: adjuntos.captura } };
+  const etiquetas = [adjuntos.portapapeles && '📋 texto copiado', adjuntos.captura && '📷 captura de pantalla',
+    ...adjuntos.archivos.map(a => `${ICONOS_ARCHIVO[a.tipo] || '📎'} ${a.nombre}`)].filter(Boolean);
+  agregarMensaje('usuario', (etiquetas.length ? `<span class="etiqueta-adjunto">${escapar(etiquetas.join(' · '))}</span>` : '') + escapar(texto));
+  const envio = { texto, adjuntos: { portapapeles: adjuntos.portapapeles, captura: adjuntos.captura, archivos: adjuntos.archivos.map(a => a.id) } };
   quitarAdjuntos();
 
   burbujaActual = agregarMensaje('asistente', '');

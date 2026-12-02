@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'">
+  <title>Elegir zona</title>
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; cursor: crosshair; background: #000; user-select: none; }
+    #fondo { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: fill; }
+    #velo { position: fixed; inset: 0; background: rgba(0, 0, 0, .45); }
+    #zona { position: fixed; border: 2px solid #e8457c; box-shadow: 0 0 0 9999px rgba(0, 0, 0, .45); display: none; }
+    #ayuda {
+      position: fixed; top: 18px; left: 50%; transform: translateX(-50%);
+      background: rgba(32, 27, 30, .92); color: #fff; padding: 8px 16px; border-radius: 999px;
+      font: 14px "Segoe UI", sans-serif; pointer-events: none;
+    }
+  </style>
+</head>
+<body>
+  <img id="fondo" alt="">
+  <div id="velo"></div>
+  <div id="zona"></div>
+  <div id="ayuda">Arrastra para elegir la zona · Esc para cancelar</div>
+  <script src="recorte.js"></script>
+</body>
+</html>

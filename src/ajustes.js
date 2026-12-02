@@ -35,6 +35,9 @@ function aplicar(e) {
   pintarCorreo();
   pintarCalendario();
   pintarAvisos();
+  pintarRutina();
+  pintarEstadisticas();
+  pintarActualizaciones();
   // Inteligencia
   document.querySelectorAll('input[name=proveedor]').forEach(r => { r.checked = r.value === e.proveedor; });
   mostrarProveedor();
@@ -77,6 +80,8 @@ function aplicar(e) {
   $('#siempre-encima').checked = e.siempreEncima;
   $('#saludos').checked = e.saludosAleatorios;
   $('#inicio-windows').checked = e.iniciarConWindows;
+  $('#pantalla-completa').checked = e.pantallaCompleta?.ocultar !== false;
+  $('#monitor-visible').checked = !!e.monitorVisible;
   if (!document.querySelector('#general').contains(document.activeElement)) {
     const h = e.horarioDescanso || {};
     $('#horario-activo').checked = !!h.activo;
@@ -119,7 +124,21 @@ function pintarEditor() {
   if ($('#editor').dataset.id !== p.id) {
     $('#editor-nombre').value = p.nombre;
     $('#editor-personalidad').value = p.personalidad || '';
+    $('#editor-estilo').value = p.estilo || '';
+    $('#editor-temas').value = p.temas || '';
     $('#editor').dataset.id = p.id;
+  }
+  // Memoria propia del personaje.
+  const ulm = $('#lista-memoria-propia');
+  ulm.innerHTML = '';
+  const propia = (estado.memoria || []).filter(m => m.personajeId === p.id);
+  if (!propia.length) ulm.innerHTML = '<li class="vacia">Todavía no tiene recuerdos propios.</li>';
+  for (const m of [...propia].reverse()) {
+    const li = document.createElement('li');
+    li.innerHTML = '<span class="texto"></span><button class="peligro" title="Olvidar">✕</button>';
+    li.querySelector('.texto').textContent = m.texto;
+    li.querySelector('button').onclick = () => api.memoriaBorrar(m.id);
+    ulm.appendChild(li);
   }
   $('#editor-visible').checked = estado.enPantalla.includes(p.id);
   $('#editor-aviso').hidden = p.transparente !== false;
@@ -154,7 +173,7 @@ async function agregar() {
 $('#btn-agregar').addEventListener('click', agregar);
 $('#editor-visible').addEventListener('change', (e) => api.mostrarPersonaje({ id: seleccionado, mostrar: e.target.checked }));
 $('#editor-guardar').addEventListener('click', async () => {
-  await api.editarPersonaje({ id: seleccionado, nombre: $('#editor-nombre').value, personalidad: $('#editor-personalidad').value });
+  await api.editarPersonaje({ id: seleccionado, nombre: $('#editor-nombre').value, personalidad: $('#editor-personalidad').value, estilo: $('#editor-estilo').value, temas: $('#editor-temas').value });
   $('#editor').dataset.id = '';
   pintarEditor();
   const b = $('#editor-guardar');
@@ -162,6 +181,13 @@ $('#editor-guardar').addEventListener('click', async () => {
   setTimeout(() => { b.textContent = 'Guardar cambios'; }, 1500);
 });
 $('#editor-eliminar').addEventListener('click', () => api.eliminarPersonaje(seleccionado));
+$('#form-memoria-propia').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const t = $('#nuevo-dato-propio').value.trim();
+  if (!t) return;
+  await api.memoriaAgregar({ texto: t, personajeId: seleccionado });
+  $('#nuevo-dato-propio').value = '';
+});
 
 // ---------- Inteligencia ----------
 
@@ -244,7 +270,8 @@ function pintarMemoria() {
   for (const m of [...estado.memoria].reverse()) {
     const li = document.createElement('li');
     li.innerHTML = `<span class="texto"></span><small>${fecha(m.fecha)}</small><button class="peligro" title="Olvidar">✕</button>`;
-    li.querySelector('.texto').textContent = m.texto;
+    const dueno = m.personajeId ? estado.personajes.find(p => p.id === m.personajeId) : null;
+    li.querySelector('.texto').textContent = m.texto + (dueno ? `  · solo ${dueno.nombre}` : '');
     li.querySelector('button').onclick = () => api.memoriaBorrar(m.id);
     ul.appendChild(li);
   }
@@ -291,8 +318,8 @@ function pintarRecordatorios() {
   if (!l.length) { ul.innerHTML = '<li class="vacia">No hay recordatorios programados.</li>'; return; }
   for (const r of l) {
     const li = document.createElement('li');
-    li.innerHTML = `⏰<span class="texto"></span><small>${fecha(r.cuando)}</small><button class="peligro" title="Cancelar">✕</button>`;
-    li.querySelector('.texto').textContent = r.mensaje;
+    li.innerHTML = `${r.repetir ? '🔁' : '⏰'}<span class="texto"></span><small>${fecha(r.cuando)}</small><button class="peligro" title="Cancelar">✕</button>`;
+    li.querySelector('.texto').textContent = r.mensaje + (r.repetir ? `  · ${REPETICION[r.repetir] || ''}` : '');
     li.querySelector('button').onclick = () => api.recordatorioCancelar(r.id);
     ul.appendChild(li);
   }
@@ -332,6 +359,129 @@ $('#pasear').addEventListener('change', (e) => api.guardarAjustes({ pasear: e.ta
 $('#siempre-encima').addEventListener('change', (e) => api.guardarAjustes({ siempreEncima: e.target.checked }));
 $('#saludos').addEventListener('change', (e) => api.guardarAjustes({ saludosAleatorios: e.target.checked }));
 $('#inicio-windows').addEventListener('change', (e) => api.guardarAjustes({ iniciarConWindows: e.target.checked }));
+$('#monitor-visible').addEventListener('change', (e) => api.monitorMostrar(e.target.checked));
+$('#pantalla-completa').addEventListener('change', (e) => api.guardarAjustes({ pantallaCompleta: { ocultar: e.target.checked } }));
+
+// ---------- Rutina y clima ----------
+
+const REPETICION = { diario: 'cada día', laborables: 'de lunes a viernes', semanal: 'cada semana', mensual: 'cada mes' };
+const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+for (let d = 1; d <= 31; d++) $('#cumple-dia').insertAdjacentHTML('beforeend', `<option value="${String(d).padStart(2, '0')}">${d}</option>`);
+MESES.forEach((m, i) => $('#cumple-mes').insertAdjacentHTML('beforeend', `<option value="${String(i + 1).padStart(2, '0')}">${m}</option>`));
+
+function pintarRutina() {
+  const enRutina = document.querySelector('#rutina').contains(document.activeElement);
+  if (!enRutina) {
+    $('#resumen-activo').checked = estado.resumenManana?.activo !== false;
+    $('#resumen-hora').value = estado.resumenManana?.hora || '07:00';
+    $('#clima-alertas').checked = estado.clima?.alertas !== false;
+    const [mes, dia] = (estado.cumpleanos || '').split('-');
+    $('#cumple-mes').value = mes || '';
+    $('#cumple-dia').value = dia || '';
+    $('#decoraciones').checked = estado.decoraciones !== false;
+  }
+  $('#clima-actual').textContent = estado.clima?.configurado ? '📍 Ciudad: ' + estado.clima.ciudad : 'Todavía no elegiste tu ciudad.';
+}
+$('#resumen-guardar').addEventListener('click', async () => {
+  await api.rutinaGuardar({ resumenManana: { activo: $('#resumen-activo').checked, hora: $('#resumen-hora').value } });
+  document.activeElement?.blur();
+  resultado('#resultado-resumen', '✓ Guardado', 'ok');
+});
+$('#resumen-ahora').addEventListener('click', async () => { resultado('#resultado-resumen', 'Preparando…', ''); await api.resumenAhora(); resultado('#resultado-resumen', '✓ Mira a tu personaje', 'ok'); });
+$('#form-clima').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const ul = $('#clima-resultados');
+  ul.innerHTML = '<li class="vacia">Buscando…</li>';
+  const r = await api.climaBuscar($('#clima-ciudad').value);
+  ul.innerHTML = '';
+  if (!r.ok) { ul.innerHTML = `<li class="vacia">${escapar(r.error)}</li>`; return; }
+  if (!r.ciudades.length) { ul.innerHTML = '<li class="vacia">No encontré esa ciudad. Prueba con otro nombre.</li>'; return; }
+  for (const c of r.ciudades) {
+    const li = document.createElement('li');
+    li.innerHTML = '📍<span class="texto"></span><button class="primario">Elegir</button>';
+    li.querySelector('.texto').textContent = c.nombre;
+    li.querySelector('button').onclick = async () => {
+      const res = await api.climaElegir(c);
+      ul.innerHTML = '';
+      $('#clima-ciudad').value = '';
+      resultado('#resultado-clima', res.ok ? '✓ Ciudad guardada' : '✗ ' + res.error, res.ok ? 'ok' : 'mal');
+    };
+    ul.appendChild(li);
+  }
+});
+$('#clima-alertas').addEventListener('change', (e) => api.rutinaGuardar({ alertasClima: e.target.checked }));
+$('#clima-probar').addEventListener('click', async () => {
+  resultado('#resultado-clima', 'Consultando…', '');
+  const r = await api.climaProbar();
+  resultado('#resultado-clima', r.ok ? r.texto : '✗ ' + r.error, r.ok ? 'ok' : 'mal');
+});
+$('#fechas-guardar').addEventListener('click', async () => {
+  const mes = $('#cumple-mes').value, dia = $('#cumple-dia').value;
+  await api.rutinaGuardar({ cumpleanos: mes && dia ? `${mes}-${dia}` : '', decoraciones: $('#decoraciones').checked });
+  document.activeElement?.blur();
+  resultado('#resultado-fechas', '✓ Guardado', 'ok');
+});
+
+// ---------- Estadísticas ----------
+
+const duracion = (s) => { const m = Math.round(s / 60); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`; };
+function pintarEstadisticas() {
+  const dias = estado.estadisticas || [];
+  const t = dias.reduce((a, d) => ({ activo: a.activo + d.activo, pomodoros: a.pomodoros + d.pomodoros, tareas: a.tareas + d.tareas }), { activo: 0, pomodoros: 0, tareas: 0 });
+  $('#totales').innerHTML = '';
+  for (const [valor, nombre] of [[duracion(t.activo), 'frente a la PC'], [t.pomodoros, 'Pomodoros'], [t.tareas, 'pendientes terminados']]) {
+    const d = document.createElement('div');
+    d.className = 'total';
+    d.innerHTML = '<strong></strong><span></span>';
+    d.querySelector('strong').textContent = valor;
+    d.querySelector('span').textContent = nombre;
+    $('#totales').appendChild(d);
+  }
+  const max = Math.max(3600, ...dias.map(d => d.activo));
+  const g = $('#grafica');
+  g.innerHTML = '';
+  for (const d of dias) {
+    const col = document.createElement('div');
+    col.className = 'columna';
+    const nombreDia = new Date(d.fecha + 'T12:00:00').toLocaleDateString('es-MX', { weekday: 'short' });
+    col.innerHTML = '<span class="valor"></span><div class="barra-fondo"><div class="barra"></div></div><span class="extra"></span><span class="dia"></span>';
+    col.querySelector('.valor').textContent = d.activo ? duracion(d.activo) : '';
+    col.querySelector('.barra').style.height = Math.round(d.activo / max * 100) + '%';
+    col.querySelector('.extra').textContent = `🍅${d.pomodoros} ☑${d.tareas}`;
+    col.querySelector('.dia').textContent = nombreDia;
+    col.title = `${nombreDia}: ${duracion(d.activo)}, ${d.pomodoros} Pomodoros, ${d.tareas} pendientes`;
+    g.appendChild(col);
+  }
+}
+
+// ---------- Actualizaciones y respaldo ----------
+
+const FASES = { inactivo: '', buscando: 'Buscando actualizaciones…', descargando: 'Descargando la versión {v}…', lista: '✓ La versión {v} está lista. Se instala al cerrar el asistente.', 'al-dia': '✓ Tienes la versión más reciente.', error: '' };
+function pintarActualizaciones() {
+  const a = estado.actualizaciones || {};
+  $('#actualizar-auto').checked = a.auto !== false;
+  let texto = `Versión instalada: ${a.actual || '?'}.`;
+  if (!a.instalada) texto += ' (Modo desarrollo: las actualizaciones solo funcionan en la versión instalada.)';
+  const fase = (FASES[a.fase] || '').replace('{v}', a.version || '');
+  if (fase) texto += ' ' + fase;
+  if (a.fase === 'error' && a.error) texto += ' No se pudo revisar: ' + a.error;
+  $('#estado-actualizacion').textContent = texto;
+  $('#actualizar-instalar').hidden = a.fase !== 'lista';
+}
+$('#actualizar-auto').addEventListener('change', (e) => api.guardarAjustes({ actualizaciones: { auto: e.target.checked } }));
+$('#actualizar-buscar').addEventListener('click', () => api.actualizacionBuscar());
+$('#actualizar-instalar').addEventListener('click', () => api.actualizacionInstalar());
+$('#respaldo-exportar').addEventListener('click', async () => {
+  resultado('#resultado-respaldo', 'Creando respaldo…', '');
+  const r = await api.respaldoExportar();
+  if (r.cancelado) { resultado('#resultado-respaldo', '', ''); return; }
+  resultado('#resultado-respaldo', r.ok ? `✓ Respaldo guardado (${r.personajes} personajes).` : '✗ ' + r.error, r.ok ? 'ok' : 'mal');
+});
+$('#respaldo-importar').addEventListener('click', async () => {
+  const r = await api.respaldoImportar();
+  if (r.cancelado) return;
+  resultado('#resultado-respaldo', r.ok ? '✓ Restaurado. Reiniciando…' : '✗ ' + r.error, r.ok ? 'ok' : 'mal');
+});
 $('#horario-guardar').addEventListener('click', async () => {
   await api.guardarAjustes({ horarioDescanso: { activo: $('#horario-activo').checked, inicio: $('#horario-inicio').value, fin: $('#horario-fin').value, ocultarPersonajes: $('#horario-ocultar').checked, silenciarAvisos: $('#horario-silenciar').checked } });
   $('#horario-estado').textContent = 'Horario guardado.';

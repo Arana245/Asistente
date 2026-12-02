@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self'">
+  <title>Rendimiento</title>
+  <link rel="stylesheet" href="monitor.css">
+</head>
+<body>
+  <div id="panel" title="Arrástrame para moverme · clic derecho para opciones">
+    <div class="medida" data-clave="cpu"><span class="valor">–</span><span class="nombre">CPU</span></div>
+    <div class="medida" data-clave="memoria"><span class="valor">–</span><span class="nombre">Memoria</span></div>
+    <div class="medida" data-clave="disco"><span class="valor">–</span><span class="nombre">Disco</span></div>
+    <div class="medida" data-clave="red"><span class="valor">–</span><span class="nombre">Red</span></div>
+    <div class="medida" data-clave="gpu"><span class="valor">–</span><span class="nombre">GPU</span></div>
+    <button id="cerrar" title="Ocultar panel">✕</button>
+  </div>
+  <script src="monitor.js"></script>
+</body>
+</html>

@@ -22,6 +22,10 @@ const correo = require('./correo');
 const calendario = require('./calendario');
 const centroAvisos = require('./centro-avisos');
 const chatgptAuth = require('./chatgpt-auth');
+const ayudante = require('./ayudante');
+const clima = require('./clima');
+const estadisticas = require('./estadisticas');
+const actualizador = require('./actualizador');
 chatgptAuth.alCambiar(() => enviarEstado());
 
 // ---------- Rendimiento ----------
@@ -52,6 +56,11 @@ const peticiones = new Map();   // personajeId -> AbortController
 let ventanaAjustes = null;
 let ventanaComandos = null;
 const ocultosHorarioDescanso = new Set();
+const ocultosPantallaCompleta = new Set();
+let enPantallaCompleta = false;
+let recortando = false;
+const avisosEnEspera = [];        // avisos guardados mientras hay pantalla completa
+const archivosPendientes = new Map(); // id -> { bloque, vence } (archivos soltados aún sin enviar)
 let bandeja = null;
 let ultimaUsada = null;
 let atajoActivo = null;
@@ -130,7 +139,11 @@ function crearVentana(id) {
   if (config().siempreEncima) v.setAlwaysOnTop(true, 'floating');
   v.setIgnoreMouseEvents(true, { forward: true });
   v.loadURL('app://local/index.html?id=' + encodeURIComponent(id));
-  v.once('ready-to-show', () => { if (avisos.ocultarPersonajes()) { ocultosHorarioDescanso.add(id); v.hide(); } else v.showInactive(); });
+  v.once('ready-to-show', () => {
+    if (avisos.ocultarPersonajes()) { ocultosHorarioDescanso.add(id); v.hide(); }
+    else if (enPantallaCompleta && config().pantallaCompleta.ocultar) { ocultosPantallaCompleta.add(id); v.hide(); }
+    else v.showInactive();
+  });
 
   let temporizador = null;
   v.on('move', () => {
@@ -219,13 +232,22 @@ function estadoPublico(id) {
     pomodoroConf: c.pomodoro, pomodoro: avisos.estadoPomodoro(),
     horarioDescanso: c.horarioDescanso, descansoActivo: avisos.dentroDelHorario(),
     voz: c.voz,
+    decoraciones: c.decoraciones !== false, cumpleanos: c.cumpleanos || '',
+    monitorVisible: !!c.monitor.visible,
+    pantallaCompleta: c.pantallaCompleta,
     anchoPersonaje: medidas().anchoPersonaje, anchoChat: ANCHO_CHAT,
   };
 }
 
 function estadoAjustes() {
   const c = config();
-  return { ...estadoPublico(null), memoria: c.memoria, notas: c.notas, recordatorios: c.recordatorios, correo: correo.estadoPublico(), calendario: calendario.estadoPublico(), historialAvisos: centroAvisos.listar() };
+  return {
+    ...estadoPublico(null), memoria: c.memoria, notas: c.notas, recordatorios: c.recordatorios,
+    correo: correo.estadoPublico(), calendario: calendario.estadoPublico(), historialAvisos: centroAvisos.listar(),
+    clima: { ciudad: c.clima.ciudad, alertas: c.clima.alertas, configurado: Number.isFinite(c.clima.lat) },
+    resumenManana: c.resumenManana, estadisticas: estadisticas.ultimosDias(7),
+    actualizaciones: { ...c.actualizaciones, ...actualizador.estado(), instalada: app.isPackaged },
+  };
 }
 
 function enviarEstado() {
@@ -270,6 +292,60 @@ function abrirAjustes(seccion) {
   ventanaAjustes.on('closed', () => { ventanaAjustes = null; });
 }
 
+// ---------- Panel de rendimiento ----------
+// Ventanita flotante con CPU, memoria, disco, red y GPU. Solo se crea si
+// está activado y el ayudante solo mide mientras se ve.
+
+let ventanaMonitor = null;
+const ANCHO_MONITOR = 380, ALTO_MONITOR = 54;
+
+function crearMonitor() {
+  if (ventanaMonitor) return;
+  const area = screen.getPrimaryDisplay().workArea;
+  let { x, y } = config().monitor;
+  const visible = Number.isFinite(x) && screen.getAllDisplays().some(d => {
+    const a = d.workArea;
+    return x + 60 > a.x && x < a.x + a.width - 60 && y >= a.y - 10 && y < a.y + a.height - 20;
+  });
+  if (!visible) { x = area.x + area.width - ANCHO_MONITOR - 16; y = area.y + 16; }
+  ventanaMonitor = new BrowserWindow({
+    width: ANCHO_MONITOR, height: ALTO_MONITOR, x, y,
+    transparent: true, frame: false, resizable: false, hasShadow: false, skipTaskbar: true,
+    show: false, alwaysOnTop: true, backgroundColor: '#00000000',
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, spellcheck: false, backgroundThrottling: true },
+  });
+  ventanaMonitor.setAlwaysOnTop(true, 'floating');
+  ventanaMonitor.loadURL('app://local/monitor.html');
+  ventanaMonitor.once('ready-to-show', () => { if (!enPantallaCompleta) ventanaMonitor?.showInactive(); });
+  let t = null;
+  ventanaMonitor.on('move', () => {
+    clearTimeout(t);
+    t = setTimeout(() => {
+      if (!ventanaMonitor || ventanaMonitor.isDestroyed()) return;
+      const [nx, ny] = ventanaMonitor.getPosition();
+      Object.assign(config().monitor, { x: nx, y: ny });
+      datos.guardar();
+    }, 600);
+  });
+  ventanaMonitor.on('show', actualizarMedicion);
+  ventanaMonitor.on('hide', actualizarMedicion);
+  ventanaMonitor.on('closed', () => { ventanaMonitor = null; actualizarMedicion(); });
+}
+
+// El ayudante mide solo si el panel está a la vista.
+function actualizarMedicion() {
+  ayudante.medir('panel', !!ventanaMonitor && !ventanaMonitor.isDestroyed() && ventanaMonitor.isVisible());
+}
+
+function mostrarMonitor(mostrar) {
+  config().monitor.visible = !!mostrar;
+  datos.guardar();
+  if (mostrar) crearMonitor();
+  else if (ventanaMonitor) ventanaMonitor.close();
+  construirMenuBandeja();
+  enviarEstado();
+}
+
 // ---------- Bandeja ----------
 
 function abrirComandos() {
@@ -289,7 +365,9 @@ function construirMenuBandeja() {
   const c = config();
   const algunaVisible = [...ventanas.values()].some(v => v.isVisible());
   const pomo = avisos.estadoPomodoro();
+  const act = actualizador.estado();
   const menu = Menu.buildFromTemplate([
+    ...(act.fase === 'lista' ? [{ label: `⬆ Reiniciar para actualizar a la versión ${act.version}`, click: () => actualizador.instalarAhora() }, { type: 'separator' }] : []),
     { label: avisos.ocultarPersonajes() ? 'Personajes ocultos · horario activo' : algunaVisible ? 'Ocultar' : 'Mostrar', enabled: !avisos.ocultarPersonajes(), click: alternarVisibles },
     { label: 'Comandos rápidos  (Ctrl + Shift + K)', click: abrirComandos },
     { label: 'Centro de avisos', click: () => abrirAjustes('avisos') },
@@ -323,6 +401,7 @@ function construirMenuBandeja() {
         click: () => { c.tamano = v; datos.guardar(); aplicarTamano(); enviarEstado(); },
       })),
     },
+    { label: 'Panel de rendimiento', type: 'checkbox', checked: !!c.monitor.visible, click: (i) => mostrarMonitor(i.checked) },
     { label: 'Modo ahorro de energía', type: 'checkbox', checked: !!c.ahorro, click: (i) => { c.ahorro = i.checked; datos.guardar(); enviarEstado(); } },
     { label: 'Pasear por la pantalla', type: 'checkbox', checked: c.pasear, click: (i) => { c.pasear = i.checked; datos.guardar(); enviarEstado(); } },
     { label: 'Siempre encima', type: 'checkbox', checked: c.siempreEncima, click: (i) => { c.siempreEncima = i.checked; datos.guardar(); aplicarEncima(); enviarEstado(); } },
@@ -392,7 +471,39 @@ function aplicarDescansoProgramado(activo) {
   ventanaAjustes?.webContents.send('estado', estadoAjustes());
 }
 
+// Pantalla completa (juego, video, presentación): los personajes se ocultan
+// y los avisos se guardan para después. Al salir, reaparecen y entregan lo
+// pendiente.
+function aplicarPantallaCompleta(activo) {
+  if (recortando) return; // la ventana de recorte también es de pantalla completa
+  enPantallaCompleta = activo;
+  if (!config().pantallaCompleta.ocultar) { enPantallaCompleta = false; return; }
+  if (activo) {
+    for (const [id, v] of ventanas) if (v.isVisible()) { ocultosPantallaCompleta.add(id); v.hide(); }
+    ventanaMonitor?.hide();
+  } else {
+    if (ventanaMonitor && config().monitor.visible) ventanaMonitor.showInactive();
+    for (const id of ocultosPantallaCompleta) {
+      const v = ventanas.get(id);
+      if (v && config().enPantalla.includes(id) && !avisos.ocultarPersonajes()) v.showInactive();
+    }
+    ocultosPantallaCompleta.clear();
+    // Entrega lo que llegó mientras tanto (sin repetir avisos de bienestar).
+    const pendientes = avisosEnEspera.splice(0);
+    pendientes.forEach((a, i) => setTimeout(() => entregarAviso(a), 1500 + i * 4000));
+  }
+  construirMenuBandeja();
+}
+
 function entregarAviso(aviso) {
+  if (enPantallaCompleta) {
+    if (aviso.tipo === 'bienestar') return;
+    const n = aviso.historialId ? null : centroAvisos.registrar(aviso);
+    avisosEnEspera.push({ ...aviso, historialId: aviso.historialId || n?.id });
+    // Lo urgente sale igual como notificación de Windows (Windows decide si la muestra).
+    if (['recordatorio', 'calendario'].includes(aviso.tipo) && Notification.isSupported()) new Notification({ title: 'Asistente', body: aviso.texto }).show();
+    return;
+  }
   avisos.actualizarHorarioSilencio();
   const silenciar = avisos.silenciarAvisos();
   if (silenciar && ['bienestar', 'pomodoro'].includes(aviso.tipo)) {
@@ -412,7 +523,7 @@ function entregarAviso(aviso) {
     v.webContents.send('aviso', aviso);
   }
   // Los recordatorios y el Pomodoro también salen como notificación de Windows.
-  if (aviso.tipo !== 'bienestar' && Notification.isSupported()) {
+  if (!['bienestar', 'resumen', 'clima'].includes(aviso.tipo) && Notification.isSupported()) {
     const p = datos.buscarPersonaje(id);
     const n = new Notification({ title: p ? p.nombre : 'Asistente', body: aviso.texto, silent: false });
     n.on('click', () => { if (v && !avisos.ocultarPersonajes()) { v.showInactive(); v.webContents.send('abrir-chat'); } });
@@ -420,12 +531,35 @@ function entregarAviso(aviso) {
   }
 }
 
+// Uno camina hacia el otro hasta quedar lado a lado (si caminar está
+// permitido y están en la misma pantalla). Devuelve cuando llega.
+async function acercar(idQueCamina, idDestino) {
+  const v = ventanas.get(idQueCamina), otro = ventanas.get(idDestino);
+  if (!v || !otro || config().ahorro || !config().pasear) return;
+  const a = v.getBounds(), b = otro.getBounds();
+  if (screen.getDisplayMatching(a).id !== screen.getDisplayMatching(b).id) return;
+  const separacion = Math.round(a.width * 0.75);
+  const area = screen.getDisplayMatching(a).workArea;
+  let destino = a.x < b.x ? b.x - separacion : b.x + separacion;
+  destino = Math.max(area.x - 10, Math.min(area.x + area.width - a.width + 10, destino));
+  const distancia = Math.abs(destino - a.x);
+  if (distancia < 40) return;
+  const velocidad = 130; // px/s
+  v.webContents.send('caminar-a', { x: destino, velocidad });
+  await new Promise(r => setTimeout(r, Math.min(15000, distancia / velocidad * 1000 + 700)));
+}
+
 async function platicar() {
   const ids = config().enPantalla.filter(id => ventanas.has(id) && ventanas.get(id).isVisible());
-  if (ids.length < 2 || chatsAbiertos.size) return;
+  if (ids.length < 2 || chatsAbiertos.size || enPantallaCompleta) return;
   const [a, b] = ids.sort(() => Math.random() - 0.5).slice(0, 2).map(datos.buscarPersonaje);
   let lineas;
   try { lineas = await ia.generarDialogo(a, b); } catch (e) { console.warn('Plática:', e.message); return; }
+  if (!lineas.length || chatsAbiertos.size) return;
+  await acercar(b.id, a.id);
+  // Se saludan antes de platicar.
+  for (const id of [a.id, b.id]) ventanas.get(id)?.webContents.send('reaccion', { tipo: 'saludar' });
+  await new Promise(r => setTimeout(r, 900));
   for (const l of lineas) {
     const v = ventanas.get(l.quien);
     const otro = ventanas.get(l.quien === a.id ? b.id : a.id);
@@ -438,21 +572,28 @@ async function platicar() {
 
 // ---------- Cursor ----------
 // Cuatro veces por segundo; solo se envía a las ventanas cerca del cursor.
+// También se manda la posición dentro de la ventana: así el personaje deja
+// de ser "transparente al ratón" cuando arrastras un archivo encima (en un
+// arrastre de Windows la página no recibe movimientos del ratón).
+// En modo ahorro solo se envía cuando el cursor está dentro de la ventana.
 
 function seguirCursor() {
   const lejos = new Set();
   setInterval(() => {
     if (!ventanas.size) return;
-    if (config().ahorro) return;
+    const ahorro = config().ahorro;
     const c = screen.getCursorScreenPoint();
     const { anchoPersonaje } = medidas();
     for (const [id, v] of ventanas) {
       if (!v.isVisible()) continue;
       const b = v.getBounds();
+      const dentro = c.x >= b.x && c.x < b.x + b.width && c.y >= b.y && c.y < b.y + b.height;
+      const local = dentro ? { lx: c.x - b.x, ly: c.y - b.y } : {};
+      if (ahorro) { if (dentro) v.webContents.send('cursor', { dx: 9999, dy: 9999, ...local }); continue; }
       const dx = Math.round(c.x - (b.x + b.width - anchoPersonaje / 2));
       const dy = Math.round(c.y - (b.y + b.height * 0.25));
       const cerca = Math.abs(dx) < 500 && Math.abs(dy) < 500;
-      if (cerca) { lejos.delete(id); v.webContents.send('cursor', { dx, dy }); }
+      if (cerca) { lejos.delete(id); v.webContents.send('cursor', { dx, dy, ...local }); }
       else if (!lejos.has(id)) { lejos.add(id); v.webContents.send('cursor', { dx: 9999, dy: 9999 }); }
     }
   }, 250);
@@ -491,6 +632,74 @@ ipcMain.handle('capturar-pantalla', async (e) => {
 });
 ipcMain.on('pomodoro-detener', () => avisos.detenerPomodoro());
 
+// Captura de una zona: congela la pantalla, deja elegir un rectángulo y lo recorta.
+let recorteEnCurso = null;
+ipcMain.handle('capturar-zona', async (e) => {
+  if (recorteEnCurso) return null;
+  const v = ventanas.get(idDe(e));
+  const display = v ? screen.getDisplayMatching(v.getBounds()) : screen.getPrimaryDisplay();
+  recortando = true;
+  try {
+    const imagen = await sistema.capturarCompleta(display, [...ventanas.values(), ventanaAjustes]);
+    const rect = await new Promise((resolve) => {
+      const w = new BrowserWindow({
+        ...display.bounds, frame: false, show: false, skipTaskbar: true, resizable: false, movable: false,
+        alwaysOnTop: true, backgroundColor: '#000000', enableLargerThanScreen: true,
+        webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, spellcheck: false },
+      });
+      w.setAlwaysOnTop(true, 'screen-saver');
+      recorteEnCurso = { ventana: w, resolve };
+      w.loadURL('app://local/recorte.html');
+      w.webContents.once('did-finish-load', () => {
+        w.webContents.send('recorte-imagen', 'data:image/jpeg;base64,' + imagen.toJPEG(88).toString('base64'));
+        setTimeout(() => { if (!w.isDestroyed()) { w.show(); w.focus(); } }, 80);
+      });
+      w.on('closed', () => { if (recorteEnCurso?.ventana === w) { recorteEnCurso = null; resolve(null); } });
+    });
+    return rect ? sistema.recortar(imagen, rect) : null;
+  } finally {
+    recortando = false;
+  }
+});
+ipcMain.on('recorte-listo', (_e, rect) => {
+  const r = recorteEnCurso;
+  if (!r) return;
+  recorteEnCurso = null;
+  r.resolve(rect && [rect.x, rect.y, rect.w, rect.h].every(Number.isFinite) ? rect : null);
+  if (!r.ventana.isDestroyed()) r.ventana.close();
+});
+
+// Archivos soltados sobre el personaje: se preparan aquí y el chat solo
+// guarda un identificador (el contenido no viaja dos veces por IPC).
+ipcMain.handle('archivos-soltados', async (_e, rutas) => {
+  const salida = [];
+  for (const [id, a] of archivosPendientes) if (a.vence < Date.now()) archivosPendientes.delete(id);
+  for (const ruta of (Array.isArray(rutas) ? rutas : []).slice(0, 5)) {
+    try {
+      const a = await sistema.prepararArchivo(String(ruta));
+      const id = datos.nuevoId('f');
+      archivosPendientes.set(id, { bloque: a.bloque, vence: Date.now() + 30 * 60000 });
+      salida.push({ id, nombre: a.nombre, tipo: a.tipo, miniatura: a.miniatura || null });
+    } catch (err) { salida.push({ error: err.message }); }
+  }
+  return salida;
+});
+
+ipcMain.handle('monitor-mostrar', (_e, mostrar) => { mostrarMonitor(mostrar); return true; });
+ipcMain.on('monitor-menu', () => {
+  Menu.buildFromTemplate([
+    { label: 'Abrir el Administrador de tareas', click: () => require('child_process').spawn('taskmgr.exe', [], { detached: true, stdio: 'ignore' }).unref() },
+    { label: 'Volver a la esquina', click: () => { const a = screen.getPrimaryDisplay().workArea; ventanaMonitor?.setPosition(a.x + a.width - ANCHO_MONITOR - 16, a.y + 16); } },
+    { type: 'separator' },
+    { label: 'Ocultar panel', click: () => mostrarMonitor(false) },
+  ]).popup({ window: ventanaMonitor || undefined });
+});
+
+ipcMain.handle('trivia-ia', async (_e, tema) => {
+  try { return { ok: true, preguntas: await ia.generarTrivia(tema) }; }
+  catch (err) { return { ok: false, error: ia.mensajeDeError(err) }; }
+});
+
 // ---------- IPC: chat ----------
 
 ipcMain.handle('chat-enviar', async (e, { texto, adjuntos }) => {
@@ -503,14 +712,19 @@ ipcMain.handle('chat-enviar', async (e, { texto, adjuntos }) => {
   peticiones.set(id, control);
   const wc = e.sender;
   const v = ventanas.get(id);
+  // Los archivos soltados llegan como identificadores; aquí se cambian por su contenido.
+  const archivos = (adjuntos?.archivos || []).map(fid => archivosPendientes.get(fid)?.bloque).filter(Boolean);
+  for (const fid of adjuntos?.archivos || []) archivosPendientes.delete(fid);
   try {
     await ia.conversar({
-      personaje: p, texto, adjuntos, senal: control.signal,
+      personaje: p, texto, adjuntos: { ...adjuntos, archivos }, senal: control.signal,
       alTexto: (t) => wc.send('chat-delta', t),
       alExpresion: (x) => wc.send('chat-expresion', x),
       alHerramienta: (nombre) => wc.send('chat-herramienta', nombre),
       ctx: {
         personajeId: id,
+        ventana: v,
+        mostrarMonitor,
         capturar: () => sistema.capturarPantalla(v ? screen.getDisplayMatching(v.getBounds()) : undefined, [...ventanas.values(), ventanaAjustes]),
         avisarCambio: () => ventanaAjustes?.webContents.send('estado', estadoAjustes()),
       },
@@ -568,11 +782,13 @@ ipcMain.handle('quitar-expresion', (_e, { id, clave }) => {
   return true;
 });
 
-ipcMain.handle('editar-personaje', (_e, { id, nombre, personalidad }) => {
+ipcMain.handle('editar-personaje', (_e, { id, nombre, personalidad, estilo, temas }) => {
   const p = datos.buscarPersonaje(id);
   if (!p) return false;
   if (typeof nombre === 'string') p.nombre = nombre.trim().slice(0, 40) || p.nombre;
   if (typeof personalidad === 'string') p.personalidad = personalidad.trim().slice(0, 1500);
+  if (typeof estilo === 'string') p.estilo = estilo.trim().slice(0, 500);
+  if (typeof temas === 'string') p.temas = temas.trim().slice(0, 500);
   datos.guardar();
   enviarEstado();
   return true;
@@ -598,7 +814,13 @@ ipcMain.handle('mostrar-personaje', (_e, { id, mostrar }) => { mostrarPersonaje(
 ipcMain.handle('guardar-ajustes', (_e, cambios) => {
   const c = config();
   const permitidos = ['proveedor', 'modeloClaude', 'modeloOpenAI', 'modeloChatGPT', 'modeloOllama', 'urlOllama', 'tamano', 'siempreEncima', 'saludosAleatorios',
-    'pasear', 'iniciarConWindows', 'ahorro', 'atajo', 'nombreAsistente', 'nombreUsuario', 'bienestar', 'platicarEntreEllos', 'pomodoro', 'voz', 'horarioDescanso'];
+    'pasear', 'iniciarConWindows', 'ahorro', 'atajo', 'nombreAsistente', 'nombreUsuario', 'bienestar', 'platicarEntreEllos', 'pomodoro', 'voz', 'horarioDescanso',
+    'decoraciones'];
+  if ('pantallaCompleta' in cambios) {
+    c.pantallaCompleta = { ocultar: !!cambios.pantallaCompleta?.ocultar };
+    aplicarPantallaCompleta(ayudante.pantallaCompleta());
+  }
+  if ('actualizaciones' in cambios) { c.actualizaciones = { auto: !!cambios.actualizaciones?.auto }; actualizador.programar(); }
   const antes = { tamano: c.tamano, atajo: c.atajo };
   for (const k of permitidos) if (k in cambios) c[k] = cambios[k];
   if ('horarioDescanso' in cambios) {
@@ -636,7 +858,11 @@ ipcMain.handle('probar-ia', async () => {
   }
 });
 
-ipcMain.handle('memoria-agregar', (_e, t) => { datos.recordarDato(t); enviarEstado(); return true; });
+ipcMain.handle('memoria-agregar', (_e, d) => {
+  const { texto, personajeId } = typeof d === 'string' ? { texto: d } : (d || {});
+  datos.recordarDato(texto, personajeId && datos.buscarPersonaje(personajeId) ? personajeId : null);
+  enviarEstado(); return true;
+});
 ipcMain.handle('memoria-borrar', (_e, id) => { datos.olvidarDato(id); enviarEstado(); return true; });
 ipcMain.handle('nota-agregar', (_e, { texto, tipo }) => { datos.agregarNota(texto, tipo); enviarEstado(); return true; });
 ipcMain.handle('nota-marcar', (_e, { id, hecho }) => { datos.marcarNota(id, hecho); enviarEstado(); return true; });
@@ -645,6 +871,119 @@ ipcMain.handle('recordatorio-cancelar', (_e, id) => { avisos.cancelarRecordatori
 ipcMain.handle('aviso-marcar', (_e, { id, leido }) => { centroAvisos.marcarLeido(id, leido); enviarEstado(); return true; });
 ipcMain.handle('aviso-posponer', (_e, { id, minutos }) => { centroAvisos.posponer(id, minutos); enviarEstado(); return true; });
 ipcMain.handle('avisos-limpiar', () => { centroAvisos.limpiar(); enviarEstado(); return true; });
+
+// ---------- Rutina: clima, resumen de la mañana, cumpleaños ----------
+
+ipcMain.handle('clima-buscar', async (_e, nombre) => {
+  try { return { ok: true, ciudades: await clima.buscarCiudad(nombre) }; }
+  catch (err) { return { ok: false, error: err.message }; }
+});
+ipcMain.handle('clima-elegir', (_e, ciudad) => {
+  try { clima.elegirCiudad(ciudad); clima.programar(); enviarEstadoAjustes(); return { ok: true }; }
+  catch (err) { return { ok: false, error: err.message }; }
+});
+ipcMain.handle('clima-probar', async () => {
+  try { return { ok: true, texto: await clima.resumenCorto() }; }
+  catch (err) { return { ok: false, error: err.message }; }
+});
+ipcMain.handle('rutina-guardar', (_e, r = {}) => {
+  const c = config();
+  const hhmm = /^([01]\d|2[0-3]):[0-5]\d$/;
+  if (r.resumenManana) {
+    c.resumenManana.activo = !!r.resumenManana.activo;
+    if (hhmm.test(r.resumenManana.hora)) c.resumenManana.hora = r.resumenManana.hora;
+  }
+  if (typeof r.alertasClima === 'boolean') { c.clima.alertas = r.alertasClima; clima.programar(); }
+  if (typeof r.cumpleanos === 'string') c.cumpleanos = /^(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(r.cumpleanos) ? r.cumpleanos : '';
+  if (typeof r.decoraciones === 'boolean') c.decoraciones = r.decoraciones;
+  datos.guardar();
+  enviarEstado();
+  return true;
+});
+ipcMain.handle('resumen-ahora', async () => { await resumenDiario(true); return true; });
+
+const fechaClave = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const conLimite = (promesa, ms) => Promise.race([promesa, new Promise(r => setTimeout(() => r(null), ms))]);
+
+// Resumen de la mañana: se arma en tu PC (sin usar la IA): eventos de hoy,
+// pendientes, recordatorios, clima y correos sin leer. Los lunes incluye
+// el resumen de la semana; en tu cumpleaños, una felicitación.
+async function resumenDiario(manual = false) {
+  const c = config();
+  const ahora = new Date();
+  const hora = ahora.getHours();
+  const saludo = hora < 12 ? '☀️ ¡Buenos días' : hora < 19 ? '🌤️ ¡Buenas tardes' : '🌙 ¡Buenas noches';
+  const nombre = String(c.nombreUsuario || '').trim();
+  const partes = [`${saludo}${nombre ? ', ' + nombre : ''}!`];
+  const esCumple = c.cumpleanos && c.cumpleanos === fechaClave().slice(5);
+  if (esCumple) partes.push('🎂 ¡Feliz cumpleaños! Que tengas un día increíble. 🎉');
+
+  const [eventos, tiempo, correos] = await Promise.all([
+    conLimite(calendario.lineasDeHoy().catch(() => null), 10000),
+    Number.isFinite(c.clima.lat) ? conLimite(clima.resumenCorto().catch(() => null), 10000) : null,
+    c.correo.cuentas.length ? conLimite(correo.recientes({ horas: 16, soloNoLeidos: true }).catch(() => null), 12000) : null,
+  ]);
+  if (tiempo) partes.push(`🌡️ ${tiempo}`);
+  if (eventos) partes.push(eventos.length ? `📅 Hoy tienes:\n${eventos.join('\n')}` : '📅 No tienes eventos hoy.');
+  const finHoy = new Date(); finHoy.setHours(23, 59, 59, 999);
+  const recordatoriosHoy = c.recordatorios.filter(r => r.cuando <= finHoy.getTime()).sort((a, b) => a.cuando - b.cuando);
+  if (recordatoriosHoy.length) partes.push(`⏰ Recordatorios: ${recordatoriosHoy.slice(0, 4).map(r => `${new Date(r.cuando).toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' })} ${r.mensaje}`).join(' · ')}`);
+  const pendientes = c.notas.filter(n => n.tipo === 'pendiente' && !n.hecho);
+  if (pendientes.length) partes.push(`☑ ${pendientes.length} pendiente${pendientes.length > 1 ? 's' : ''}: ${pendientes.slice(0, 3).map(n => n.texto.slice(0, 40)).join(', ')}${pendientes.length > 3 ? '…' : ''}`);
+  if (correos?.mensajes) {
+    const n = correos.mensajes.length;
+    if (n) partes.push(`📧 ${n} correo${n > 1 ? 's' : ''} sin leer${n ? ` (de ${[...new Set(correos.mensajes.map(m => m.de))].slice(0, 3).join(', ')})` : ''}.`);
+  }
+  // Los lunes (o si pasó una semana), resumen semanal.
+  const hoy = fechaClave();
+  const ultimo = c.resumenManana.ultimoSemanal ? new Date(c.resumenManana.ultimoSemanal + 'T12:00:00') : null;
+  if (!manual && (ahora.getDay() === 1 || !ultimo || ahora - ultimo > 7 * 86400000) && c.resumenManana.ultimoSemanal !== hoy) {
+    const semana = estadisticas.resumenSemanal();
+    if (semana) partes.push(semana);
+    c.resumenManana.ultimoSemanal = hoy;
+    datos.guardar();
+  }
+  if (partes.length === 1) partes.push('Hoy no tienes nada agendado. ¡Que sea un gran día!');
+  entregarAviso({ tipo: 'resumen', persistente: true, celebrar: !!esCumple, texto: partes.join('\n') });
+}
+
+// ---------- Respaldo y actualizaciones ----------
+
+ipcMain.handle('respaldo-exportar', async () => {
+  const r = await dialog.showSaveDialog(ventanaAjustes, {
+    title: 'Guardar respaldo del asistente',
+    defaultPath: path.join(app.getPath('documents'), `Respaldo asistente ${fechaClave()}.asistente`),
+    filters: [{ name: 'Respaldo del asistente', extensions: ['asistente'] }],
+  });
+  if (r.canceled || !r.filePath) return { ok: false, cancelado: true };
+  try {
+    estadisticas.guardarAhora();
+    const res = await require('./respaldo').exportar(r.filePath);
+    return { ok: true, ruta: r.filePath, ...res };
+  } catch (err) { return { ok: false, error: err.message }; }
+});
+ipcMain.handle('respaldo-importar', async () => {
+  const respaldo = require('./respaldo');
+  const r = await dialog.showOpenDialog(ventanaAjustes, {
+    title: 'Elegir respaldo del asistente', properties: ['openFile'],
+    filters: [{ name: 'Respaldo del asistente', extensions: ['asistente', 'json'] }],
+  });
+  if (r.canceled || !r.filePaths[0]) return { ok: false, cancelado: true };
+  try {
+    const d = await respaldo.leer(r.filePaths[0]);
+    const conf = await dialog.showMessageBox(ventanaAjustes, {
+      type: 'warning', buttons: ['Restaurar', 'Cancelar'], defaultId: 1, cancelId: 1,
+      message: '¿Restaurar este respaldo?',
+      detail: `Respaldo del ${new Date(d.fecha).toLocaleString('es-MX')} con ${d.config.personajes?.length || 0} personajes.\n\nSe reemplazarán los ajustes, la memoria, las notas, los recordatorios y los personajes actuales. Tus claves y cuentas conectadas en esta PC se conservan. El asistente se reiniciará.`,
+    });
+    if (conf.response !== 0) return { ok: false, cancelado: true };
+    await respaldo.restaurar(d);
+    setTimeout(() => { app.relaunch(); app.exit(0); }, 300);
+    return { ok: true };
+  } catch (err) { return { ok: false, error: err.message }; }
+});
+ipcMain.handle('actualizacion-buscar', async () => { await actualizador.buscar(); enviarEstadoAjustes(); return actualizador.estado(); });
+ipcMain.handle('actualizacion-instalar', () => { actualizador.instalarAhora(); return true; });
 
 ipcMain.handle('calendario-google-conectar', async (_e, datosGoogle) => {
   try { const r = await calendario.conectarGoogle(datosGoogle || {}); if (r.url) shell.openExternal(r.url); enviarEstadoAjustes(); return { ok: true }; }
@@ -676,7 +1015,18 @@ ipcMain.handle('comando-ejecutar', async (_e, d = {}) => {
       case 'app': mensaje = await sistema.abrirAplicacion(d.texto); if (mensaje.startsWith('No encontré')) return { ok: false, error: mensaje }; break;
       case 'sitio': mensaje = sistema.abrirSitio(d.texto); break;
       case 'nota': datos.agregarNota(d.texto, 'nota'); enviarEstado(); mensaje = 'Nota guardada.'; break;
-      case 'recordatorio': avisos.crearRecordatorio({ mensaje: d.texto, cuando: Number(d.cuando) }); enviarEstado(); mensaje = 'Recordatorio programado.'; break;
+      case 'recordatorio': avisos.crearRecordatorio({ mensaje: d.texto, cuando: Number(d.cuando), repetir: d.repetir }); enviarEstado(); mensaje = 'Recordatorio programado.'; break;
+      case 'zona': {
+        // Abre el chat y adjunta una zona de la pantalla.
+        abrirChatPrincipal();
+        const [, v] = ventanaPrincipal();
+        setTimeout(() => v?.webContents.send('reaccion', { tipo: 'capturar-zona' }), 600);
+        break;
+      }
+      case 'monitor': mostrarMonitor(!config().monitor.visible); mensaje = config().monitor.visible ? 'Panel de rendimiento visible.' : 'Panel de rendimiento oculto.'; break;
+      case 'juegos': { abrirChatPrincipal(); const [, v] = ventanaPrincipal(); setTimeout(() => v?.webContents.send('juegos'), 600); break; }
+      case 'resumen': await resumenDiario(true); break;
+      case 'descargas': mensaje = await require('./archivos').ordenarDescargas(ventanaComandos); break;
       default: return { ok: false, error: 'No reconozco esa acción.' };
     }
     return { ok: true, mensaje };
@@ -771,6 +1121,85 @@ async function capturasDePrueba(dir) {
   const guardar = async (win, nombre) => fs.writeFileSync(path.join(dir, nombre), (await win.webContents.capturePage()).toPNG());
   const log = [];
   await esperar(3000);
+  if (process.env.ASISTENTE_PRUEBA_NUEVO) {
+    // Funciones de la versión 1.1, sin cambiar el volumen, archivos ni ajustes.
+    const [id, v] = ventanaPrincipal();
+    const anotar = (k, val) => log.push(k + ' = ' + (typeof val === 'string' ? val : JSON.stringify(val)));
+    anotar('ventanas', ventanas.size);
+    anotar('pantallaCompleta', ayudante.pantallaCompleta());
+    anotar('decoracion', await v.webContents.executeJavaScript('document.querySelector("#decoracion").textContent'));
+    v.webContents.send('reaccion', { tipo: 'celebrar', texto: '¡Bien hecho! 🎉' });
+    await esperar(500);
+    await guardar(v, 'n1-celebrar.png');
+    await esperar(3500);
+    await resumenDiario(true);
+    await esperar(5000); // camina hacia el centro antes de mostrar el aviso
+    await guardar(v, 'n2-resumen.png');
+    await v.webContents.executeJavaScript('document.querySelector("#globo-ok").click()');
+    await esperar(800);
+    // Simula un aviso de Pomodoro (con botón de juegos) sin iniciar uno real.
+    entregarAviso({ tipo: 'pomodoro', persistente: true, celebrar: true, accion: { texto: '🎲 Jugar algo', tipo: 'juegos' }, texto: '🍅 ¡Buen trabajo! Toca descansar 5 minutos.', personajeId: id });
+    await esperar(4500);
+    await guardar(v, 'n3-pomodoro.png');
+    await v.webContents.executeJavaScript('document.querySelector("#globo-accion").click()');
+    await esperar(1500);
+    await v.webContents.executeJavaScript('[...document.querySelectorAll(".juego-opciones button")].find(b => b.textContent.includes("Trivia") && !b.textContent.includes("IA")).click()');
+    await esperar(400);
+    await v.webContents.executeJavaScript('document.querySelector(".msg.juego:last-child .juego-opciones button").click()');
+    await esperar(600);
+    await guardar(v, 'n4-juego.png');
+    // Archivos: se preparan como si se hubieran soltado (no se envían a la IA).
+    const tmp = path.join(dir, 'prueba.txt');
+    fs.writeFileSync(tmp, 'Hola, este es un archivo de prueba.');
+    for (const f of [tmp, path.join(__dirname, 'icono.png')]) {
+      try { const a = await sistema.prepararArchivo(f); anotar('archivo ' + path.basename(f), { tipo: a.tipo, bloque: a.bloque.type }); } catch (e) { anotar('archivo ERROR', e.message); }
+    }
+    try { await sistema.prepararArchivo(path.join(__dirname, 'main.exe')); } catch (e) { anotar('archivo no válido', e.message); }
+    // Panel de rendimiento (se deja como estaba al terminar).
+    const monitorAntes = config().monitor.visible;
+    mostrarMonitor(true);
+    await esperar(7000);
+    await guardar(ventanaMonitor, 'n0-monitor.png');
+    anotar('monitor medidas', await ayudante.medidaActual());
+    mostrarMonitor(monitorAntes);
+    // Captura y recorte de una zona fija (sin ventana de selección).
+    const img = await sistema.capturarCompleta(screen.getDisplayMatching(v.getBounds()), [...ventanas.values()]);
+    const zona = sistema.recortar(img, { x: 0.25, y: 0.25, w: 0.5, h: 0.4 });
+    anotar('zona', { ancho: zona.ancho, alto: zona.alto, kb: Math.round(zona.base64.length * 0.75 / 1024) });
+    // Herramientas nuevas (solo lectura).
+    const herr = require('./herramientas');
+    const ctx = { personajeId: id, ventana: v, avisarCambio: () => {}, capturar: async () => ({ base64: '' }) };
+    anotar('buscar_archivos', (await herr.ejecutar('buscar_archivos', { texto: 'LEEME', carpeta: null }, ctx)).split('\n').length - 1 + ' resultados');
+    anotar('revisar_calendario', (await herr.ejecutar('revisar_calendario', { dias: 1 }, ctx)).slice(0, 120));
+    anotar('consultar_clima', (await herr.ejecutar('consultar_clima', { dias: 1 }, ctx).catch(e => 'ERROR ' + e.message)).slice(0, 120));
+    anotar('ver_estadisticas', (await herr.ejecutar('ver_estadisticas', { dias: 3 }, ctx)).split('\n')[0]);
+    anotar('estado_de_la_pc', await herr.ejecutar('estado_de_la_pc', { panel: 'sin_cambio' }, ctx));
+    anotar('actualizador', actualizador.estado());
+    anotar('memoria compartida', datos.memoriaDe(id).length + ' de ' + config().memoria.length);
+    abrirAjustes('rutina');
+    await esperar(2500);
+    await guardar(ventanaAjustes, 'n5-rutina.png');
+    for (const s of ['estadisticas', 'general', 'personajes']) {
+      ventanaAjustes.webContents.send('ir-a', s);
+      await esperar(700);
+      if (s === 'general') await ventanaAjustes.webContents.executeJavaScript('document.querySelector("main").scrollTop = 99999');
+      if (s === 'personajes') await ventanaAjustes.webContents.executeJavaScript('document.querySelector("#editor-estilo").scrollIntoView()');
+      await esperar(400);
+      await guardar(ventanaAjustes, `n6-${s}.png`);
+    }
+    abrirComandos();
+    await esperar(1500);
+    await guardar(ventanaComandos, 'n7-comandos.png');
+    const errores = [];
+    for (const w of BrowserWindow.getAllWindows()) {
+      const t = await w.webContents.executeJavaScript('window.__errores || []').catch(() => []);
+      errores.push(...t);
+    }
+    anotar('errores en páginas', errores);
+    fs.writeFileSync(path.join(dir, 'registro.txt'), log.join('\n'));
+    app.quit();
+    return;
+  }
   if (process.env.ASISTENTE_PRUEBA_IA) {
     // Muestra la opción de OpenAI en Ajustes sin guardar nada.
     abrirAjustes('ia');
@@ -894,6 +1323,23 @@ if (!app.requestSingleInstanceLock()) {
       dormir: (d) => { for (const v of ventanas.values()) v.webContents.send('dormir', d); },
       descanso: aplicarDescansoProgramado,
       platicar,
+      activo: (s) => estadisticas.sumarActivo(s),
+      pomodoroCompletado: (min) => estadisticas.sumarPomodoro(min),
+      resumenDiario: () => resumenDiario().catch(e => console.warn('Resumen:', e.message)),
+    });
+    // Al terminar un pendiente: se cuenta y el personaje lo celebra.
+    datos.ganchos.tareaTerminada = () => {
+      estadisticas.sumarTarea();
+      const [, v] = ventanaPrincipal();
+      if (v?.isVisible()) v.webContents.send('reaccion', { tipo: 'celebrar', texto: ['¡Bien hecho! 🎉', '¡Uno menos! ✨', '¡Eso es! 💪'][Math.floor(Math.random() * 3)] });
+    };
+    ayudante.iniciar(aplicarPantallaCompleta);
+    ayudante.alMedidas((m) => { if (ventanaMonitor && !ventanaMonitor.isDestroyed()) ventanaMonitor.webContents.send('medidas', m); });
+    if (config().monitor.visible) crearMonitor();
+    clima.iniciar({ entregar: entregarAviso });
+    actualizador.iniciar({
+      cambio: () => { construirMenuBandeja(); enviarEstadoAjustes(); },
+      lista: (version) => entregarAviso({ tipo: 'actualizacion', persistente: false, texto: `⬆ Ya descargué la versión ${version}. Se instalará cuando cierres el asistente (o desde el menú de la bandeja).` }),
     });
     centroAvisos.iniciar({ entregar: entregarAviso, cambio: () => ventanaAjustes?.webContents.send('estado', estadoAjustes()) });
     calendario.iniciar({ entregar: entregarAviso, cambio: enviarEstadoAjustes });
@@ -907,7 +1353,8 @@ if (!app.requestSingleInstanceLock()) {
     if (process.env.ASISTENTE_CAPTURAS) capturasDePrueba(process.env.ASISTENTE_CAPTURAS);
   });
 
-  app.on('will-quit', () => globalShortcut.unregisterAll());
+  app.on('will-quit', () => { globalShortcut.unregisterAll(); ayudante.detener(); });
+  app.on('before-quit', () => { estadisticas.guardarAhora(); datos.guardar(true); });
   // Sigue en la bandeja aunque se cierre la ventana de ajustes.
   app.on('window-all-closed', () => {});
 }

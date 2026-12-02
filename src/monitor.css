@@ -1,0 +1,39 @@
+:root {
+  --panel: rgba(255, 255, 255, 0.96);
+  --texto: #1f1a1d;
+  --suave: #6b5f65;
+  --borde: rgba(42, 34, 38, 0.12);
+  --nivel: 255, 196, 0; /* color base del sombreado (amarillo, como el Administrador de tareas) */
+  --alto: 232, 69, 69;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --panel: rgba(32, 27, 30, 0.95); --texto: #f3eef0; --suave: #b4a8ad; --borde: rgba(255, 255, 255, 0.12); }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; user-select: none; }
+body { padding: 4px; font: 12px "Segoe UI Variable", "Segoe UI", system-ui, sans-serif; color: var(--texto); }
+#panel {
+  display: flex; height: 100%; align-items: stretch;
+  background: var(--panel); border: 1px solid var(--borde); border-radius: 10px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, .18);
+  overflow: hidden;
+  -webkit-app-region: drag; cursor: move;
+}
+.medida {
+  flex: 1; min-width: 0; padding: 5px 8px 4px; text-align: right;
+  display: flex; flex-direction: column; justify-content: center;
+  border-left: 1px solid var(--borde);
+  background: rgba(var(--nivel), calc(var(--uso, 0) * .55));
+  transition: background-color .6s;
+}
+.medida:first-child { border-left: 0; }
+.medida.alto { background: rgba(var(--alto), calc(.25 + var(--uso, 0) * .35)); }
+.valor { font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1.15; }
+.nombre { font-size: 11px; color: var(--suave); }
+#cerrar {
+  -webkit-app-region: no-drag;
+  flex: none; width: 18px; border: 0; background: transparent; color: var(--suave);
+  font-size: 10px; cursor: pointer; opacity: 0; transition: opacity .2s;
+}
+#panel:hover #cerrar { opacity: 1; }
+#cerrar:hover { color: var(--texto); }

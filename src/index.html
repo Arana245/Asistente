@@ -15,6 +15,7 @@
           <strong id="chat-nombre">Asistente</strong>
         </div>
         <div class="acciones">
+          <button id="btn-juegos" title="Jugar algo">🎲</button>
           <button id="btn-nuevo" title="Nueva conversación">↺</button>
           <button id="btn-ajustes" title="Ajustes">⚙</button>
           <button id="btn-cerrar" title="Cerrar (Esc)">✕</button>
@@ -36,6 +37,7 @@
         <div class="herramientas-chat">
           <button type="button" id="btn-portapapeles" title="Adjuntar lo que copiaste">📋</button>
           <button type="button" id="btn-pantalla" title="Adjuntar una captura de tu pantalla">📷</button>
+          <button type="button" id="btn-zona" title="Adjuntar solo una zona de la pantalla">✂️</button>
           <button type="button" id="btn-voz" title="Dictar por voz">🎤</button>
         </div>
         <textarea id="entrada" rows="1" placeholder="Escribe un mensaje…" autocomplete="off"></textarea>
@@ -45,9 +47,11 @@
 
     <section id="escena">
       <div id="pomodoro" class="interactivo" title="Clic para detener el Pomodoro" hidden></div>
-      <div id="globo" class="interactivo" hidden><span id="globo-texto"></span><button id="globo-ok" hidden>Entendido</button></div>
+      <div id="globo" class="interactivo" hidden><span id="globo-texto"></span><div class="globo-botones"><button id="globo-accion" hidden></button><button id="globo-ok" hidden>Entendido</button></div></div>
       <div id="zzz" hidden><span>z</span><span>z</span><span>z</span></div>
+      <div id="confeti" aria-hidden="true"></div>
       <div id="sombra"></div>
+      <div id="decoracion" aria-hidden="true" hidden></div>
       <div id="figura">
         <div id="giro">
           <canvas id="lienzo"></canvas>
@@ -58,6 +62,7 @@
   </div>
   <script src="animacion.js"></script>
   <script src="voz.js"></script>
+  <script src="juegos.js"></script>
   <script src="personaje.js"></script>
 </body>
 </html>
