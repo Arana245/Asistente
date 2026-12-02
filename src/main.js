@@ -549,13 +549,27 @@ async function acercar(idQueCamina, idDestino) {
   await new Promise(r => setTimeout(r, Math.min(15000, distancia / velocidad * 1000 + 700)));
 }
 
+// Devuelve { ok } o { ok: false, error } para poder explicar por qué no platicaron.
+let platicando = false;
 async function platicar() {
   const ids = config().enPantalla.filter(id => ventanas.has(id) && ventanas.get(id).isVisible());
-  if (ids.length < 2 || chatsAbiertos.size || enPantallaCompleta) return;
+  if (ids.length < 2) return { ok: false, error: 'Necesito al menos dos personajes visibles en pantalla.' };
+  if (chatsAbiertos.size) return { ok: false, error: 'Cierra el chat primero: no platican mientras hablas con uno de ellos.' };
+  if (enPantallaCompleta) return { ok: false, error: 'Hay una aplicación en pantalla completa.' };
+  if (platicando) return { ok: false, error: 'Ya están platicando.' };
+  platicando = true;
   const [a, b] = ids.sort(() => Math.random() - 0.5).slice(0, 2).map(datos.buscarPersonaje);
   let lineas;
-  try { lineas = await ia.generarDialogo(a, b); } catch (e) { console.warn('Plática:', e.message); return; }
-  if (!lineas.length || chatsAbiertos.size) return;
+  try { lineas = await ia.generarDialogo(a, b); }
+  catch (e) { platicando = false; console.warn('Plática:', e.message); return { ok: false, error: ia.mensajeDeError(e) }; }
+  if (!lineas.length) { platicando = false; return { ok: false, error: 'La IA no escribió ninguna plática. Intenta de nuevo.' }; }
+  if (chatsAbiertos.size) { platicando = false; return { ok: false, error: 'Se abrió el chat; la plática se canceló.' }; }
+  // La conversación sigue sola en pantalla; el botón no espera a que termine.
+  decirDialogo(a, b, lineas).catch(e => console.warn('Plática:', e.message)).finally(() => { platicando = false; });
+  return { ok: true };
+}
+
+async function decirDialogo(a, b, lineas) {
   await acercar(b.id, a.id);
   // Se saludan antes de platicar.
   for (const id of [a.id, b.id]) ventanas.get(id)?.webContents.send('reaccion', { tipo: 'saludar' });
@@ -1042,7 +1056,7 @@ ipcMain.handle('conversaciones-borrar', async () => {
   for (const v of ventanas.values()) v.webContents.send('chat-borrado');
   return true;
 });
-ipcMain.handle('platica-ahora', () => { platicar(); return true; });
+ipcMain.handle('platica-ahora', () => platicar());
 ipcMain.handle('openai-modelos', async () => {
   try { return { ok: true, modelos: await ia.modelosOpenAI() }; }
   catch (e) { return { ok: false, error: ia.mensajeDeError(e) }; }
@@ -1121,6 +1135,20 @@ async function capturasDePrueba(dir) {
   const guardar = async (win, nombre) => fs.writeFileSync(path.join(dir, nombre), (await win.webContents.capturePage()).toPNG());
   const log = [];
   await esperar(3000);
+  if (process.env.ASISTENTE_PRUEBA_PLATICA) {
+    // Igual que el botón de Ajustes: genera la plática y captura a los dos personajes.
+    const r = await platicar();
+    log.push('platicar = ' + JSON.stringify(r));
+    await esperar(1800);
+    let i = 0;
+    for (let paso = 0; paso < 3; paso++) {
+      for (const v of ventanas.values()) await guardar(v, `platica-${paso}-${i++}.png`);
+      await esperar(3000);
+    }
+    fs.writeFileSync(path.join(dir, 'registro.txt'), log.join('\n'));
+    app.quit();
+    return;
+  }
   if (process.env.ASISTENTE_PRUEBA_NUEVO) {
     // Funciones de la versión 1.1, sin cambiar el volumen, archivos ni ajustes.
     const [id, v] = ventanaPrincipal();

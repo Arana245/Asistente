@@ -341,7 +341,14 @@ $('#guardar-bienestar').addEventListener('click', async () => {
   document.activeElement?.blur();
   resultado('#resultado-bienestar', '✓ Guardado', 'ok');
 });
-$('#platicar-ahora').addEventListener('click', () => api.platicaAhora());
+$('#platicar-ahora').addEventListener('click', async () => {
+  const b = $('#platicar-ahora');
+  b.disabled = true;
+  resultado('#resultado-platica', 'Pensando qué van a decir…', '');
+  const r = await api.platicaAhora();
+  b.disabled = estado.enPantalla.length < 2;
+  resultado('#resultado-platica', r?.ok ? '✓ ¡Mira a tus personajes!' : '✗ ' + (r?.error || 'No se pudo.'), r?.ok ? 'ok' : 'mal');
+});
 
 // ---------- Voz y general ----------
 

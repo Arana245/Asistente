@@ -402,14 +402,22 @@ async function rondaOpenAI(conv, filtro, senal) {
 // Petición sencilla con respuesta JSON (para resúmenes y pláticas).
 async function jsonOpenAI(prompt, nombre, esquema) {
   if (datos.config.proveedor === 'chatgpt') {
-    const r = await (await obtenerClienteChatGPT()).responses.create({
+    if (!datos.config.modeloChatGPT) throw new Error('Elige un modelo en Ajustes → Inteligencia → ChatGPT Plus.');
+    // La cuenta de ChatGPT solo acepta respuestas en streaming: se junta el texto.
+    const stream = await (await obtenerClienteChatGPT()).responses.create({
       model: datos.config.modeloChatGPT,
       input: [{ role: 'user', content: prompt }],
       text: { format: { type: 'json_schema', name: nombre, schema: esquema, strict: true } },
       max_output_tokens: 4000,
       store: false,
+      stream: true,
     });
-    const text = r.output_text || '';
+    let text = '';
+    for await (const event of stream) {
+      if (event.type === 'response.output_text.delta') text += event.delta;
+      else if (event.type === 'response.refusal.delta') return null;
+      else if (event.type === 'response.failed') throw new Error(event.response?.error?.message || 'ChatGPT no pudo completar la respuesta.');
+    }
     return text ? JSON.parse(text) : null;
   }
   const r = await obtenerOpenAI().chat.completions.create({
