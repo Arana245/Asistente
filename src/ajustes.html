@@ -33,7 +33,7 @@
       <div class="encabezado">
         <div>
           <h2>Personajes</h2>
-          <p class="ayuda">Usa imágenes PNG con fondo transparente. El espacio vacío alrededor se recorta solo. Puedes tener varios personajes en pantalla a la vez.</p>
+          <p class="ayuda">Usa imágenes PNG con fondo transparente (el espacio vacío alrededor se recorta solo) o <b>videos WebM con canal alfa (VP9)</b> para un personaje animado. Puedes tener varios personajes en pantalla a la vez.</p>
         </div>
         <button id="btn-agregar" class="primario">+ Agregar personaje</button>
       </div>
@@ -42,6 +42,7 @@
       <div id="editor" class="tarjeta" hidden>
         <div class="editor-fila">
           <img id="editor-img" alt="">
+          <video id="editor-video" muted loop autoplay playsinline disablepictureinpicture hidden></video>
           <div class="editor-campos">
             <label class="casilla"><input type="checkbox" id="editor-visible"> Mostrar en pantalla</label>
             <label>Nombre
@@ -57,6 +58,8 @@
               <input id="editor-temas" maxlength="500" placeholder="Ej.: el ejercicio, la cocina mexicana, los gatos">
             </label>
             <p id="editor-aviso" class="aviso" hidden>Esta imagen no tiene fondo transparente, así que se verá con su fondo. Para un mejor efecto, quita el fondo (por ejemplo con la app Fotos de Windows) y agrégala de nuevo.</p>
+            <p id="editor-aviso-video" class="aviso" hidden>Este video no tiene canal alfa, así que se verá con su fondo. Expórtalo como <b>WebM VP9 con transparencia</b> (formato de píxel <code>yuva420p</code>). Por ejemplo, con ffmpeg: <code>ffmpeg -i entrada.mov -c:v libvpx-vp9 -pix_fmt yuva420p -b:v 0 -crf 32 -an personaje.webm</code></p>
+            <p id="editor-info-video" class="ayuda" hidden></p>
             <div class="botones">
               <button id="editor-guardar" class="primario">Guardar cambios</button>
               <button id="editor-eliminar" class="peligro">Eliminar</button>

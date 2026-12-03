@@ -114,8 +114,12 @@ function pintarPersonajes() {
     const visible = estado.enPantalla.includes(p.id);
     const ficha = document.createElement('div');
     ficha.className = 'ficha' + (p.id === seleccionado ? ' seleccionada' : '');
-    ficha.innerHTML = `<img alt="" class="${visible ? '' : 'oculto-pantalla'}"><div class="nombre"></div>${visible ? '<span class="activo">En pantalla</span>' : ''}`;
-    ficha.querySelector('img').src = p.url;
+    ficha.innerHTML = `${p.video ? '<video muted loop playsinline preload="metadata"></video>' : '<img alt="">'}<div class="nombre"></div>${visible ? '<span class="activo">En pantalla</span>' : ''}`;
+    const vista = ficha.querySelector('img, video');
+    vista.src = p.url;
+    if (!visible) vista.classList.add('oculto-pantalla');
+    // Los videos solo se reproducen al pasar el ratón (no gastan si no los miras).
+    if (p.video) { ficha.addEventListener('mouseenter', () => vista.play().catch(() => {})); ficha.addEventListener('mouseleave', () => vista.pause()); }
     ficha.querySelector('.nombre').textContent = p.nombre;
     ficha.addEventListener('click', () => { seleccionado = p.id; pintarPersonajes(); });
     lista.appendChild(ficha);
@@ -128,7 +132,7 @@ function pintarEditor() {
   const p = estado.personajes.find(x => x.id === seleccionado);
   $('#editor').hidden = !p;
   if (!p) return;
-  $('#editor-img').src = p.url;
+  mostrarVistaEditor(p);
   if ($('#editor').dataset.id !== p.id) {
     $('#editor-nombre').value = p.nombre;
     $('#editor-personalidad').value = p.personalidad || '';
@@ -157,9 +161,10 @@ function pintarEditor() {
     const url = p.expresiones?.[ex.clave];
     const d = document.createElement('div');
     d.className = 'expresion';
-    d.innerHTML = `${url ? '<img alt="">' : '<div class="vacia">＋</div>'}<strong>${escapar(ex.nombre)}</strong>
-      <div>${url ? '<button data-cambiar>Cambiar</button> <button data-quitar class="peligro">✕</button>' : '<button data-cambiar>Subir foto</button>'}</div>`;
-    if (url) d.querySelector('img').src = url;
+    const esVid = /\.webm(\?|$)/i.test(url || '');
+    d.innerHTML = `${url ? (esVid ? '<video muted loop autoplay playsinline></video>' : '<img alt="">') : '<div class="vacia">＋</div>'}<strong>${escapar(ex.nombre)}</strong>
+      <div>${url ? '<button data-cambiar>Cambiar</button> <button data-quitar class="peligro">✕</button>' : '<button data-cambiar>Subir foto o video</button>'}</div>`;
+    if (url) d.querySelector('img, video').src = url;
     d.querySelector('[data-cambiar]').onclick = () => api.agregarExpresion({ id: p.id, clave: ex.clave });
     const q = d.querySelector('[data-quitar]');
     if (q) q.onclick = () => api.quitarExpresion({ id: p.id, clave: ex.clave });
@@ -871,3 +876,47 @@ $('#exportar-conv').addEventListener('click', async () => {
   if (r.cancelado) return;
   resultado('#resultado-conv', r.ok ? '✓ Guardada en ' + r.ruta : '✗ ' + r.error, r.ok ? 'ok' : 'mal');
 });
+
+// ---------- Vista previa de video en el editor ----------
+// Muestra el video del personaje y revisa su primer cuadro: si no tiene
+// píxeles transparentes, avisa que no tiene canal alfa.
+
+function mostrarVistaEditor(p) {
+  const img = $('#editor-img'), vid = $('#editor-video');
+  img.hidden = !!p.video;
+  vid.hidden = !p.video;
+  if (!p.video) {
+    img.src = p.url;
+    if (vid.getAttribute('src')) { vid.pause(); vid.removeAttribute('src'); vid.load(); }
+    $('#editor-aviso-video').hidden = true;
+    $('#editor-info-video').hidden = true;
+    return;
+  }
+  if (vid.dataset.url === p.url) return; // ya está cargado
+  vid.dataset.url = p.url;
+  $('#editor-aviso-video').hidden = true;
+  vid.src = p.url;
+  vid.onloadeddata = () => {
+    const info = revisarAlfaVideo(vid);
+    $('#editor-aviso-video').hidden = info.transparente;
+    $('#editor-info-video').hidden = false;
+    $('#editor-info-video').textContent = `🎬 Video de ${vid.videoWidth}×${vid.videoHeight} px, ${vid.duration.toFixed(1)} s${info.transparente ? ', con transparencia ✓' : ''}.${vid.videoHeight > 1100 ? ' Consejo: con 720–1000 px de alto se ve igual de bien y gasta menos.' : ''}`;
+  };
+  vid.onerror = () => {
+    $('#editor-info-video').hidden = false;
+    $('#editor-info-video').textContent = '✗ No se pudo reproducir el video. Usa WebM con códec VP9 (o VP8).';
+  };
+}
+
+function revisarAlfaVideo(vid) {
+  try {
+    const c = document.createElement('canvas');
+    c.width = 120; c.height = Math.max(1, Math.round(vid.videoHeight * 120 / vid.videoWidth));
+    const g = c.getContext('2d', { willReadFrequently: true });
+    g.drawImage(vid, 0, 0, c.width, c.height);
+    const px = g.getImageData(0, 0, c.width, c.height).data;
+    let transparentes = 0;
+    for (let i = 3; i < px.length; i += 4) if (px[i] < 250) transparentes++;
+    return { transparente: transparentes > (px.length / 4) * 0.02 };
+  } catch { return { transparente: true }; }
+}

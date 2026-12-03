@@ -55,7 +55,7 @@ async function restaurar(d) {
   // Imágenes y conversaciones (solo nombres de archivo seguros).
   await fs.promises.mkdir(datos.DIR_PERSONAJES, { recursive: true });
   for (const [nombre, b64] of Object.entries(d.imagenes || {})) {
-    if (nombreSeguro(nombre) && /\.png$/i.test(nombre)) await fs.promises.writeFile(path.join(datos.DIR_PERSONAJES, nombre), Buffer.from(String(b64), 'base64'));
+    if (nombreSeguro(nombre) && /\.(png|webm)$/i.test(nombre)) await fs.promises.writeFile(path.join(datos.DIR_PERSONAJES, nombre), Buffer.from(String(b64), 'base64'));
   }
   await fs.promises.mkdir(datos.DIR_CONVERSACIONES, { recursive: true });
   for (const [id, conv] of Object.entries(d.conversaciones || {})) {

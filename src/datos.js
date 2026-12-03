@@ -226,8 +226,28 @@ function procesarImagen(rutaOrigen) {
   return { imagen: img, transparente };
 }
 
+// ---------- Videos (WebM, idealmente VP9 con canal alfa) ----------
+// No se procesan: se copian tal cual. Se revisa que sea un WebM de verdad
+// (firma EBML) y que no sea enorme.
+const MAX_VIDEO = 60 * 1024 * 1024;
+const esVideo = (archivo) => /\.webm$/i.test(String(archivo || ''));
+
+function guardarVideo(rutaOrigen) {
+  const st = fs.statSync(rutaOrigen);
+  if (st.size > MAX_VIDEO) throw new Error('El video es muy grande (máximo 60 MB). Prueba con uno más corto o de menor resolución (720 px de alto es suficiente).');
+  const fd = fs.openSync(rutaOrigen, 'r');
+  const firma = Buffer.alloc(4);
+  try { fs.readSync(fd, firma, 0, 4, 0); } finally { fs.closeSync(fd); }
+  if (!firma.equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3]))) throw new Error('El archivo no es un video WebM válido.');
+  const archivo = nuevoId('v') + '.webm';
+  fs.copyFileSync(rutaOrigen, path.join(DIR_PERSONAJES, archivo));
+  // La transparencia se comprueba al mostrarlo (Ajustes avisa si no tiene alfa).
+  return { archivo, transparente: true };
+}
+
 function guardarImagen(rutaOrigen) {
   fs.mkdirSync(DIR_PERSONAJES, { recursive: true });
+  if (esVideo(rutaOrigen)) return guardarVideo(rutaOrigen);
   const { imagen, transparente } = procesarImagen(rutaOrigen);
   const archivo = nuevoId('i') + '.png';
   fs.writeFileSync(path.join(DIR_PERSONAJES, archivo), imagen.toPNG());
@@ -268,7 +288,7 @@ function eliminarPersonaje(id) {
 
 function sembrarIniciales() {
   if (config.personajes.length || !fs.existsSync(DIR_INICIALES)) return;
-  fs.readdirSync(DIR_INICIALES).filter(f => /\.(png|jpe?g|webp)$/i.test(f)).sort().forEach((f, i) => {
+  fs.readdirSync(DIR_INICIALES).filter(f => /\.(png|jpe?g|webp|webm)$/i.test(f)).sort().forEach((f, i) => {
     try { agregarPersonaje(path.join(DIR_INICIALES, f), 'Personaje ' + (i + 1)); }
     catch (e) { console.error('No se pudo importar', f, e); }
   });
@@ -286,7 +306,7 @@ function personajePublico(p) {
   if (!p) return null;
   const expresiones = {};
   for (const [k, a] of Object.entries(p.expresiones || {})) expresiones[k] = urlImagen(a);
-  return { id: p.id, nombre: p.nombre, personalidad: p.personalidad, estilo: p.estilo || '', temas: p.temas || '', transparente: p.transparente, url: urlImagen(p.archivo), expresiones };
+  return { id: p.id, nombre: p.nombre, personalidad: p.personalidad, estilo: p.estilo || '', temas: p.temas || '', transparente: p.transparente, url: urlImagen(p.archivo), video: esVideo(p.archivo), expresiones };
 }
 
 // ---------- Memoria (datos sobre el usuario) ----------
@@ -498,7 +518,7 @@ function textoDeMensajes(mensajes) {
 module.exports = {
   DATOS, DIR_PERSONAJES, DIR_CONVERSACIONES, EXPRESIONES,
   get config() { return config; },
-  guardar, nuevoId, reemplazarConfig, ganchos, memoriaDe,
+  guardar, nuevoId, reemplazarConfig, ganchos, memoriaDe, esVideo,
   leerApiKey, guardarApiKey, leerClaveOpenAI, guardarClaveOpenAI, cifrar, descifrar,
   leerCredencialesChatGPT, guardarCredencialesChatGPT, borrarCredencialesChatGPT, obtenerHostIdChatGPT,
   buscarPersonaje, agregarPersonaje, eliminarPersonaje, sembrarIniciales, guardarImagen, borrarImagen, personajePublico, urlImagen,

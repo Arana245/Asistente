@@ -114,6 +114,7 @@
     }
 
     cargar(bitmap) {
+      this.reanudar();
       const gl = this.gl;
       if (this.textura) gl.deleteTexture(this.textura);
       this.textura = gl.createTexture();
@@ -155,7 +156,23 @@
       return { left: r.left + (r.width - w) / 2, top: r.top + (r.height - h), width: w, height: h };
     }
 
+    // Con un avatar de video el lienzo no se usa: se detiene por completo
+    // (sin temporizadores ni dibujo) y se libera la textura.
+    pausar() {
+      this.pausado = true;
+      clearTimeout(this.temporizadorCuadro);
+      if (this.textura) { this.gl.deleteTexture(this.textura); this.textura = null; }
+      this.listo = false;
+    }
+
+    reanudar() {
+      if (!this.pausado) return;
+      this.pausado = false;
+      this.programarCuadro(0);
+    }
+
     programarCuadro(espera) {
+      if (this.pausado) return;
       clearTimeout(this.temporizadorCuadro);
       this.temporizadorCuadro = setTimeout(() => requestAnimationFrame((t) => this.cuadro(t)), Math.max(0, espera));
     }

@@ -149,3 +149,21 @@ test('conversaciones: buscar y exportar', () => {
 test('las pruebas usan una carpeta temporal', () => {
   assert.ok(datos.DATOS.startsWith(DIR));
 });
+
+test('videos WebM: se aceptan los reales y se rechazan los falsos', () => {
+  const os = require('os');
+  const real = path.join(os.tmpdir(), 'prueba-real.webm');
+  const falso = path.join(os.tmpdir(), 'prueba-falsa.webm');
+  fs.writeFileSync(real, Buffer.concat([Buffer.from([0x1a, 0x45, 0xdf, 0xa3]), Buffer.alloc(100)])); // firma EBML
+  fs.writeFileSync(falso, 'esto no es un video');
+  const r = datos.guardarImagen(real);
+  assert.match(r.archivo, /^v.+\.webm$/);
+  assert.ok(fs.existsSync(path.join(datos.DIR_PERSONAJES, r.archivo)));
+  assert.equal(datos.esVideo(r.archivo), true);
+  assert.equal(datos.esVideo('foto.png'), false);
+  assert.throws(() => datos.guardarImagen(falso), /no es un video WebM/);
+  // Un personaje de video se marca como tal para la ventana.
+  const p = { id: 'pv', nombre: 'Animada', archivo: r.archivo, expresiones: {} };
+  assert.equal(datos.personajePublico(p).video, true);
+  assert.match(datos.personajePublico(p).url, /^app:\/\/local\/personajes\/v.+\.webm\?v=\d+$/);
+});

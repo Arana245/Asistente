@@ -90,6 +90,7 @@ const config = () => datos.config;
 const TIPOS = {
   '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css',
   '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml', '.wasm': 'application/wasm', '.json': 'application/json',
+  '.webm': 'video/webm',
 };
 // Solo estas carpetas de node_modules se pueden servir (el modelo de voz).
 const MODULOS_PERMITIDOS = ['@huggingface/transformers/dist/', 'onnxruntime-web/dist/'];
@@ -108,10 +109,26 @@ function registrarProtocolo() {
     const base = ruta.startsWith('node_modules/') ? DIR_MODULOS : ruta.startsWith('personajes/') ? datos.DIR_PERSONAJES : DIR_SRC;
     if (!archivo || !path.resolve(archivo).startsWith(path.resolve(base))) return new Response('No permitido', { status: 403 });
     try {
+      const tipo = TIPOS[path.extname(archivo).toLowerCase()] || 'application/octet-stream';
+      // Videos: se atienden pedidos por partes (Range), así el reproductor
+      // puede repetir el bucle sin volver a leer el archivo completo.
+      if (tipo.startsWith('video/')) {
+        const { size } = await fs.promises.stat(archivo);
+        const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.get('range') || '');
+        if (m) {
+          const inicio = m[1] ? Number(m[1]) : Math.max(0, size - Number(m[2]));
+          const fin = m[1] && m[2] ? Math.min(Number(m[2]), size - 1) : size - 1;
+          if (inicio >= size || inicio > fin) return new Response(null, { status: 416, headers: { 'Content-Range': `bytes */${size}` } });
+          const fh = await fs.promises.open(archivo, 'r');
+          const trozo = Buffer.alloc(fin - inicio + 1);
+          try { await fh.read(trozo, 0, trozo.length, inicio); } finally { await fh.close(); }
+          return new Response(trozo, { status: 206, headers: { 'Content-Type': tipo, 'Content-Range': `bytes ${inicio}-${fin}/${size}`, 'Accept-Ranges': 'bytes', 'Content-Length': String(trozo.length) } });
+        }
+        const contenido = await fs.promises.readFile(archivo);
+        return new Response(contenido, { headers: { 'Content-Type': tipo, 'Accept-Ranges': 'bytes', 'Content-Length': String(size) } });
+      }
       const contenido = await fs.promises.readFile(archivo);
-      return new Response(contenido, {
-        headers: { 'Content-Type': TIPOS[path.extname(archivo).toLowerCase()] || 'application/octet-stream' },
-      });
+      return new Response(contenido, { headers: { 'Content-Type': tipo } });
     } catch {
       return new Response('No encontrado', { status: 404 });
     }
@@ -1044,7 +1061,7 @@ ipcMain.on('chat-reiniciar', (e) => datos.borrarConversacion(idDe(e)));
 ipcMain.handle('agregar-personaje', async () => {
   const r = await dialog.showOpenDialog(ventanaAjustes, {
     title: 'Elige la imagen del personaje',
-    filters: [{ name: 'Imágenes', extensions: ['png', 'jpg', 'jpeg', 'webp'] }],
+    filters: [{ name: 'Imágenes y videos', extensions: ['png', 'jpg', 'jpeg', 'webp', 'webm'] }, { name: 'Video WebM con transparencia', extensions: ['webm'] }],
     properties: ['openFile', 'multiSelections'],
   });
   if (r.canceled) return { agregados: [] };
@@ -1059,7 +1076,7 @@ ipcMain.handle('agregar-expresion', async (_e, { id, clave }) => {
   if (!p || !datos.EXPRESIONES.some(x => x.clave === clave)) return false;
   const r = await dialog.showOpenDialog(ventanaAjustes, {
     title: 'Elige la imagen para esta expresión',
-    filters: [{ name: 'Imágenes', extensions: ['png', 'jpg', 'jpeg', 'webp'] }],
+    filters: [{ name: 'Imágenes y videos', extensions: ['png', 'jpg', 'jpeg', 'webp', 'webm'] }, { name: 'Video WebM con transparencia', extensions: ['webm'] }],
     properties: ['openFile'],
   });
   if (r.canceled) return false;
@@ -1567,6 +1584,53 @@ async function capturasDePrueba(dir) {
   const guardar = async (win, nombre) => fs.writeFileSync(path.join(dir, nombre), (await win.webContents.capturePage()).toPNG());
   const log = [];
   await esperar(3000);
+  if (process.env.ASISTENTE_PRUEBA_VIDEO) {
+    // Agrega un video WebM como personaje temporal, lo revisa y lo borra.
+    const anotar = (k, val) => log.push(k + ' = ' + (typeof val === 'string' ? val : JSON.stringify(val)));
+    const enPantallaAntes = [...config().enPantalla];
+    const p = datos.agregarPersonaje(process.env.ASISTENTE_PRUEBA_VIDEO, 'Prueba video');
+    try {
+      config().enPantalla = [p.id];
+      sincronizarVentanas(); enviarEstado();
+      await esperar(3500);
+      const v = ventanas.get(p.id);
+      const js = (c) => v.webContents.executeJavaScript(c);
+      anotar('archivo guardado', p.archivo);
+      anotar('estado video', await js(`({ modoVideo, pausado: video.paused, ancho: video.videoWidth, alto: video.videoHeight, claseBody: document.body.className, lienzoOculto: getComputedStyle(lienzo).display, animadorPausado: !!animador?.pausado, pixelesSilueta: mascara ? mascara.datos.reduce((a, b) => a + b, 0) : 0 })`));
+      anotar('clic en el centro', await js(`(() => { const r = rectFigura(); return sobreFigura(r.left + r.width / 2, r.top + r.height * 0.7); })()`));
+      anotar('clic en la esquina', await js(`(() => { const r = rectFigura(); return sobreFigura(r.left + 2, r.top + 2); })()`));
+      await guardar(v, 'v1-video.png');
+      await js('voltearHacia(-1)'); await esperar(700);
+      anotar('volteado', await js(`({ videoVolteado, escala: video.style.getPropertyValue('--escala-video') })`));
+      await guardar(v, 'v2-volteado.png');
+      await js('voltearHacia(1)');
+      await js('dormir()'); await esperar(500);
+      anotar('dormido: video en pausa', await js('video.paused'));
+      await js('despertar(false)'); await esperar(800);
+      anotar('despierto: video reproduciendo', await js('!video.paused'));
+      // Consumo del proceso de la ventana con el video reproduciéndose.
+      const pid = v.webContents.getOSProcessId();
+      const cpu = () => app.getAppMetrics().find(m => m.pid === pid)?.cpu.percentCPUUsage ?? -1;
+      const total = () => app.getAppMetrics().reduce((t, m) => t + m.cpu.percentCPUUsage, 0);
+      cpu(); total(); await esperar(8000);
+      anotar('CPU de la ventana (%)', Math.round(cpu() * 10) / 10);
+      anotar('CPU de todo el asistente (%)', Math.round(total() * 10) / 10);
+      abrirAjustes('personajes');
+      await esperar(2500);
+      await ventanaAjustes.webContents.executeJavaScript(`(() => { seleccionado = ${JSON.stringify(p.id)}; document.querySelector('#editor').dataset.id = ''; pintarPersonajes(); })()`);
+      await esperar(2000);
+      anotar('info en Ajustes', await ventanaAjustes.webContents.executeJavaScript(`document.querySelector('#editor-info-video').textContent + ' | aviso sin alfa visible: ' + !document.querySelector('#editor-aviso-video').hidden`));
+      for (let i = 0; i < 4; i++) { try { await guardar(ventanaAjustes, 'v3-ajustes.png'); break; } catch { ventanaAjustes.focus(); await esperar(800); } }
+    } catch (e) { anotar('ERROR', e.stack || e.message); }
+    finally {
+      datos.eliminarPersonaje(p.id);
+      config().enPantalla = enPantallaAntes;
+      datos.guardar(true);
+    }
+    fs.writeFileSync(path.join(dir, 'registro.txt'), log.join('\n'));
+    app.quit();
+    return;
+  }
   if (process.env.ASISTENTE_PRUEBA_12) {
     const [id, v] = ventanaPrincipal();
     const anotar = (k, val) => log.push(k + ' = ' + (typeof val === 'string' ? val : JSON.stringify(val)));

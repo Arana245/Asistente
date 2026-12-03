@@ -71,6 +71,7 @@ Además:
 - **Diagnóstico:** Ajustes → Diagnóstico muestra los errores recientes, con las claves ocultas, para copiarlos. También quedan en `registro.log`.
 - **Horario de descanso:** configura horas diarias para ocultar los personajes y posponer avisos hasta que termine el descanso.
 
+- **Personajes en video:** además de fotos PNG, acepta **videos WebM con canal alfa (VP9)** como avatar animado (Ajustes → Personajes → Agregar, o como expresión). El video se reproduce en bucle con su transparencia, se voltea al caminar y se pausa cuando duerme, en modo ahorro o si no se ve. Para crearlo desde otro formato con ffmpeg: `ffmpeg -i entrada.mov -c:v libvpx-vp9 -pix_fmt yuva420p -b:v 0 -crf 32 -an personaje.webm`. Máximo 60 MB; con 720 a 1000 px de alto se ve bien y gasta menos.
 - **Expresiones:** en Ajustes → Personajes sube fotos del mismo personaje (alegría, pensando, sorpresa, tristeza, saludando) y cambiará de cara según lo que diga.
 - **Personalidad propia:** cada personaje tiene su forma de hablar, sus temas favoritos y su propia memoria (Ajustes → Personajes).
 - **Varios personajes a la vez**, que de vez en cuando caminan uno hacia el otro, se saludan y platican.

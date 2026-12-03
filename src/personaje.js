@@ -15,6 +15,9 @@ const figura = $('#figura');
 const giro = $('#giro');
 const lienzo = $('#lienzo');
 const imagen = $('#imagen');
+const video = $('#video');
+let modoVideo = false;      // el avatar actual es un video WebM
+let videoVolteado = false;
 const globo = $('#globo');
 const globoTexto = $('#globo-texto');
 const globoOk = $('#globo-ok');
@@ -62,8 +65,10 @@ window.addEventListener('resize', ajustarLienzo);
 
 // Imágenes (base y expresiones) ya decodificadas, con su silueta para el ratón.
 const cacheImagenes = new Map(); // url -> Promise<{bitmap, mascara}>
+const esUrlVideo = (url) => /\.webm(\?|$)/i.test(String(url || ''));
 
 function cargarRecurso(url) {
+  if (esUrlVideo(url)) return Promise.resolve({ video: true }); // los videos no se precargan
   if (!cacheImagenes.has(url)) {
     cacheImagenes.set(url, (async () => {
       const blob = await (await fetch(url)).blob();
@@ -94,11 +99,13 @@ async function ponerExpresion(clave) {
   if (!p) return;
   const url = (clave !== 'normal' && p.expresiones?.[clave]) || p.url;
   const destino = url === p.url ? 'normal' : clave;
-  if (destino === expresionActual && animador?.listo) return;
+  if (destino === expresionActual && (modoVideo || animador?.listo)) return;
   expresionActual = destino;
+  if (esUrlVideo(url)) { await ponerVideo(url); return; }
   try {
     const r = await cargarRecurso(url);
     if (expresionActual !== destino) return; // cambió mientras cargaba
+    quitarVideo();
     imagen.src = url;
     mascara = r.mascara;
     if (animador) {
@@ -114,7 +121,82 @@ function volverANormalLuego(ms = 8000) {
   temporizadorExpresion = setTimeout(() => { if (!enviando) ponerExpresion('normal'); }, ms);
 }
 
+// ---------- Avatar de video ----------
+// Se muestra con el reproductor del navegador (respeta el canal alfa de VP9)
+// y la animación WebGL se pausa. La silueta para el ratón se recalcula del
+// cuadro actual unas veces por segundo, en miniatura (160 px de ancho).
+
+let temporizadorMascaraVideo = null;
+const lienzoMascara = new OffscreenCanvas(1, 1);
+const ctxMascara = lienzoMascara.getContext('2d', { willReadFrequently: true });
+
+async function ponerVideo(url) {
+  animador?.pausar();
+  if (!modoVideo && animador?.listo === false && expresionActual) reiniciarClase(giro, 'girando', 280);
+  modoVideo = true;
+  document.body.classList.add('modo-video');
+  video.style.setProperty('--escala-video', videoVolteado ? -1 : 1);
+  if (video.dataset.url !== url) {
+    video.dataset.url = url;
+    video.src = url;
+    await new Promise((resolve) => {
+      const listo = () => { video.removeEventListener('loadeddata', listo); video.removeEventListener('error', listo); resolve(); };
+      video.addEventListener('loadeddata', listo);
+      video.addEventListener('error', listo);
+    });
+    if (video.error) { console.warn('No se pudo reproducir el video del personaje:', video.error.message || video.error.code); return; }
+  }
+  actualizarMascaraVideo();
+  actualizarReproduccion();
+}
+
+function quitarVideo() {
+  if (!modoVideo) return;
+  modoVideo = false;
+  document.body.classList.remove('modo-video');
+  clearInterval(temporizadorMascaraVideo); temporizadorMascaraVideo = null;
+  video.pause();
+  video.removeAttribute('src'); delete video.dataset.url;
+  video.load(); // libera el decodificador
+}
+
+// Silueta del cuadro actual (mismo formato que la de las imágenes).
+function actualizarMascaraVideo() {
+  if (!modoVideo || !video.videoWidth) return;
+  const ancho = 160, alto = Math.max(1, Math.round(video.videoHeight * ancho / video.videoWidth));
+  if (lienzoMascara.width !== ancho || lienzoMascara.height !== alto) { lienzoMascara.width = ancho; lienzoMascara.height = alto; }
+  ctxMascara.clearRect(0, 0, ancho, alto);
+  ctxMascara.drawImage(video, 0, 0, ancho, alto);
+  const px = ctxMascara.getImageData(0, 0, ancho, alto).data;
+  const datos = new Uint8Array(ancho * alto);
+  for (let i = 0; i < datos.length; i++) datos[i] = px[i * 4 + 3] > 40 ? 1 : 0;
+  mascara = { ancho, alto, datos };
+}
+
+// Reproduce solo cuando hace falta: en pausa si duerme, en modo ahorro o
+// si la ventana no se ve (menos trabajo para el procesador).
+function actualizarReproduccion() {
+  if (!modoVideo) return;
+  const reproducir = !document.hidden && modo !== 'durmiendo' && !estado?.ahorro;
+  if (reproducir && video.paused) video.play().catch(() => {});
+  else if (!reproducir && !video.paused) video.pause();
+  clearInterval(temporizadorMascaraVideo);
+  temporizadorMascaraVideo = reproducir ? setInterval(actualizarMascaraVideo, 400) : null;
+  if (!reproducir) actualizarMascaraVideo();
+}
+document.addEventListener('visibilitychange', actualizarReproduccion);
+
+// Rectángulo que ocupa el video dentro de su caja (object-fit: contain).
+function rectVideo() {
+  if (!video.videoWidth) return null;
+  const r = video.getBoundingClientRect();
+  const escala = Math.min(r.width / video.videoWidth, r.height / video.videoHeight);
+  const w = video.videoWidth * escala, h = video.videoHeight * escala;
+  return { left: r.left + (r.width - w) / 2, top: r.top + (r.height - h), width: w, height: h };
+}
+
 function rectFigura() {
+  if (modoVideo) return rectVideo();
   if (animador?.listo) return animador.rectImagen();
   if (!imagen.complete || !imagen.naturalWidth) return null;
   return imagen.getBoundingClientRect();
@@ -130,6 +212,7 @@ async function aplicarEstado(nuevo) {
   requestAnimationFrame(ajustarLienzo);
   if ((!nuevo.pasear || nuevo.ahorro) && modo === 'caminando') detener();
   if (nuevo.ahorro) inclinarCursor = 0;
+  actualizarReproduccion();
   fijarFps();
 
   const p = nuevo.personaje;
@@ -251,8 +334,14 @@ function fijarFps() {
 }
 
 function voltearHacia(dir) {
-  if (!animador) return;
   const voltear = dir < 0;
+  if (modoVideo) {
+    if (videoVolteado === voltear) return;
+    reiniciarClase(giro, 'girando', 280);
+    setTimeout(() => { videoVolteado = voltear; video.style.setProperty('--escala-video', voltear ? -1 : 1); }, 140);
+    return;
+  }
+  if (!animador) return;
   if (animador.voltear === voltear) return;
   reiniciarClase(giro, 'girando', 280);
   setTimeout(() => { animador.voltear = voltear; }, 140);
@@ -355,6 +444,7 @@ function dormir() {
   zzz.hidden = false;
   if (animador) animador.objetivo.dormir = 1;
   fijarFps();
+  actualizarReproduccion();
 }
 
 function despertar(saludar = true) {
@@ -364,6 +454,7 @@ function despertar(saludar = true) {
   zzz.hidden = true;
   if (animador) animador.objetivo.dormir = 0;
   fijarFps();
+  actualizarReproduccion();
   voltearHacia(1);
   setTimeout(saltito, 250);
   if (saludar) setTimeout(() => mostrarGlobo(['¡Ah! Ya volviste 😊', '¡Hola de nuevo!', 'Me quedé dormida un ratito…'][Math.floor(Math.random() * 3)], 4000), 600);
@@ -382,13 +473,19 @@ api.alCursor(({ dx, dy, lx, ly }) => {
 
 // La pose cambia con menos frecuencia cuando está quieta; mantiene respuesta
 // rápida al caminar, arrastrar o mostrar actividad de conversación.
+let ultimaInclinacionVideo = null;
 function actualizarPose() {
-  if (animador) {
-    let inclinar = inclinarExtra;
-    if (modo === 'caminando') inclinar = direccion * 0.12;
-    else if (modo === 'quieto' && !arrastre) inclinar += inclinarCursor;
-    if (arrastre) { arrastre.inclinar *= 0.7; inclinar = arrastre.inclinar; }
-    animador.objetivo.inclinar = modo === 'durmiendo' ? 0 : inclinar;
+  let inclinar = inclinarExtra;
+  if (modo === 'caminando') inclinar = direccion * 0.12;
+  else if (modo === 'quieto' && !arrastre) inclinar += inclinarCursor;
+  if (arrastre) { arrastre.inclinar *= 0.7; inclinar = arrastre.inclinar; }
+  if (modo === 'durmiendo') inclinar = 0;
+  if (modoVideo) {
+    // Video: solo una inclinación suave con CSS (y solo si cambió).
+    const grados = Math.round(inclinar * 12 * 10) / 10;
+    if (grados !== ultimaInclinacionVideo) { ultimaInclinacionVideo = grados; video.style.setProperty('--inclinar-video', grados + 'deg'); }
+  } else if (animador) {
+    animador.objetivo.inclinar = inclinar;
     animador.objetivo.hablar = enviando && textoActual ? 1 : 0;
   }
   const activo = modo === 'caminando' || arrastre || enviando;
@@ -546,7 +643,7 @@ function sobreFigura(x, y) {
   if (!mascara || !r) return false;
   if (x < r.left || x > r.left + r.width || y < r.top || y > r.top + r.height) return false;
   let u = (x - r.left) / r.width;
-  if (animador?.voltear) u = 1 - u;
+  if (modoVideo ? videoVolteado : animador?.voltear) u = 1 - u;
   const mx = Math.min(mascara.ancho - 1, Math.floor(u * mascara.ancho));
   const my = Math.min(mascara.alto - 1, Math.floor(((y - r.top) / r.height) * mascara.alto));
   return mascara.datos[my * mascara.ancho + mx] === 1;
