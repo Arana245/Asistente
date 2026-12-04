@@ -1257,20 +1257,36 @@ ipcMain.handle('editar-personaje', (_e, { id, nombre, personalidad, estilo, tema
   return true;
 });
 
-ipcMain.handle('eliminar-personaje', async (_e, id) => {
-  const p = datos.buscarPersonaje(id);
-  if (!p) return false;
-  const r = await dialog.showMessageBox(ventanaAjustes, {
-    type: 'question', buttons: ['Eliminar', 'Cancelar'], defaultId: 1, cancelId: 1,
-    message: `¿Eliminar a "${p.nombre}"?`,
-    detail: 'Se borrarán sus imágenes y su conversación guardadas en el asistente (tus archivos originales no se tocan).',
-  });
-  if (r.response !== 0) return false;
-  datos.eliminarPersonaje(id);
+// Elimina uno o varios personajes (con confirmación). Sus imágenes y videos
+// van a la Papelera de reciclaje, por si te equivocas; su conversación y sus
+// recuerdos propios se borran. Tus archivos originales nunca se tocan.
+async function eliminarPersonajes(ids, { sinConfirmar = false } = {}) {
+  const lista = [...new Set(Array.isArray(ids) ? ids : [ids])].map(datos.buscarPersonaje).filter(Boolean);
+  if (!lista.length) return { ok: false, eliminados: 0 };
+  const varios = lista.length > 1;
+  if (!sinConfirmar) {
+    const nombres = lista.slice(0, 6).map(p => '• ' + p.nombre).join('\n') + (lista.length > 6 ? `\n… y ${lista.length - 6} más` : '');
+    const r = await dialog.showMessageBox(ventanaAjustes, {
+      type: 'warning', buttons: [varios ? `Eliminar ${lista.length} personajes` : 'Eliminar', 'Cancelar'], defaultId: 1, cancelId: 1,
+      message: varios ? `¿Eliminar ${lista.length} personajes?` : `¿Eliminar a "${lista[0].nombre}"?`,
+      detail: (varios ? nombres + '\n\n' : '') + 'Sus imágenes y videos se mandan a la Papelera de reciclaje (puedes recuperarlos desde ahí). Su conversación con el asistente se borra. Tus archivos originales no se tocan.',
+    });
+    if (r.response !== 0) return { ok: false, cancelado: true, eliminados: 0 };
+  }
+  let aPapelera = 0;
+  for (const p of lista) {
+    for (const ruta of datos.eliminarPersonaje(p.id, { conservarArchivos: true })) {
+      try { await shell.trashItem(ruta); aPapelera++; }
+      catch { try { fs.unlinkSync(ruta); } catch { /* ya no existía */ } }
+    }
+    proporciones.delete(p.id);
+  }
   sincronizarVentanas();
   enviarEstado();
-  return true;
-});
+  return { ok: true, eliminados: lista.length, aPapelera };
+}
+ipcMain.handle('eliminar-personaje', async (_e, id) => (await eliminarPersonajes([id])).ok);
+ipcMain.handle('eliminar-personajes', (_e, ids) => eliminarPersonajes(ids));
 
 ipcMain.handle('mostrar-personaje', (_e, { id, mostrar }) => { mostrarPersonaje(id, mostrar); return true; });
 
@@ -1736,6 +1752,41 @@ async function capturasDePrueba(dir) {
   const guardar = async (win, nombre) => fs.writeFileSync(path.join(dir, nombre), (await win.webContents.capturePage()).toPNG());
   const log = [];
   await esperar(3000);
+  if (process.env.ASISTENTE_PRUEBA_ELIMINAR) {
+    // Crea 3 personajes temporales, los selecciona en Ajustes y los elimina juntos.
+    const anotar = (k, val) => log.push(k + ' = ' + (typeof val === 'string' ? val : JSON.stringify(val)));
+    const totalAntes = config().personajes.length;
+    const idsAntes = config().personajes.map(p => p.id);
+    const temporales = [1, 2, 3].map(i => datos.agregarPersonaje(path.join(__dirname, 'icono.png'), 'Prueba borrar ' + i));
+    try {
+      enviarEstado();
+      const rutas = temporales.map(p => path.join(datos.DIR_PERSONAJES, p.archivo));
+      anotar('creados', { personajes: config().personajes.length, archivosExisten: rutas.every(r => fs.existsSync(r)) });
+      abrirAjustes('personajes');
+      await esperar(2500);
+      const aj = (c) => ventanaAjustes.webContents.executeJavaScript(c);
+      await aj(`document.querySelector('#btn-seleccionar').click()`);
+      await esperar(400);
+      // Marca los 3 temporales tocando sus fichas (como lo haría una persona).
+      await aj(`(() => { const ids = ${JSON.stringify(temporales.map(p => p.id))}; const fichas = [...document.querySelectorAll('#lista-personajes .ficha')]; estado.personajes.forEach((p, i) => { if (ids.includes(p.id)) fichas[i].click(); }); fichas.at(-1).scrollIntoView(); })()`);
+      await esperar(500);
+      anotar('barra', await aj(`({ visible: !document.querySelector('#barra-seleccion').hidden, texto: document.querySelector('#sel-cuenta').textContent, boton: document.querySelector('#sel-eliminar').textContent, agregarOculto: document.querySelector('#btn-agregar').hidden, marcadas: document.querySelectorAll('.ficha.marcada').length })`));
+      await guardar(ventanaAjustes, 'e1-seleccion.png');
+      const elegidos = await aj('[...marcados]');
+      const r = await eliminarPersonajes(elegidos, { sinConfirmar: true });
+      await esperar(800);
+      anotar('resultado', r);
+      anotar('archivos fuera de la carpeta (en la Papelera)', rutas.every(r2 => !fs.existsSync(r2)));
+      anotar('tus personajes intactos', { antes: totalAntes, despues: config().personajes.length, mismos: idsAntes.every(id => datos.buscarPersonaje(id)) });
+    } catch (e) {
+      anotar('ERROR', e.stack || e.message);
+      for (const p of temporales) if (datos.buscarPersonaje(p.id)) datos.eliminarPersonaje(p.id);
+    }
+    datos.guardar(true);
+    fs.writeFileSync(path.join(dir, 'registro.txt'), log.join('\n'));
+    app.quit();
+    return;
+  }
   if (process.env.ASISTENTE_PRUEBA_ROTACION) {
     const anotar = (k, val) => log.push(k + ' = ' + (typeof val === 'string' ? val : JSON.stringify(val)));
     const antes = {

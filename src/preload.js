@@ -64,6 +64,7 @@ contextBridge.exposeInMainWorld('asistente', {
   quitarExpresion: invocar('quitar-expresion'),
   editarPersonaje: invocar('editar-personaje'),
   eliminarPersonaje: invocar('eliminar-personaje'),
+  eliminarPersonajes: invocar('eliminar-personajes'),
   mostrarPersonaje: invocar('mostrar-personaje'),
   guardarAjustes: invocar('guardar-ajustes'),
   probarIA: invocar('probar-ia'),

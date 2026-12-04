@@ -35,6 +35,7 @@
           <h2>Personajes</h2>
           <p class="ayuda">Usa imágenes PNG con fondo transparente (el espacio vacío alrededor se recorta solo) o <b>videos WebM con canal alfa (VP9)</b> para un personaje animado. Puedes tener varios personajes en pantalla a la vez.</p>
         </div>
+        <button id="btn-seleccionar" type="button" title="Marcar varios personajes para eliminarlos juntos">☑ Seleccionar varios</button>
       </div>
       <div class="tarjeta barra-rotacion">
         <label>🔀 Cambiar de personaje al azar
@@ -46,6 +47,13 @@
       <div id="lista-personajes" class="rejilla"></div>
       <!-- Botón flotante: siempre visible aunque bajes por la lista -->
       <button id="btn-agregar" class="primario boton-flotante" title="Agregar personaje (foto PNG o video WebM)">＋ Agregar personaje</button>
+      <!-- Barra flotante del modo "Seleccionar varios" -->
+      <div id="barra-seleccion" class="barra-seleccion" hidden>
+        <span id="sel-cuenta">Toca los personajes que quieras eliminar</span>
+        <button id="sel-todos" type="button">Seleccionar todos</button>
+        <button id="sel-cancelar" type="button">Cancelar</button>
+        <button id="sel-eliminar" type="button" class="eliminar-lleno" disabled>🗑 Eliminar</button>
+      </div>
 
       <div id="editor" class="tarjeta" hidden>
         <div class="editor-fila">

@@ -76,6 +76,7 @@ Además:
 - **Personalidad propia:** cada personaje tiene su forma de hablar, sus temas favoritos y su propia memoria (Ajustes → Personajes).
 - **Cambiar de personaje al azar:** **al terminar cada video** (las fotos cambian al minuto) o cada 1, 5, 10, 15, 30 o 60 minutos, el personaje en pantalla se cambia por otro de los tuyos y aparece en el mismo lugar (Ajustes → Personajes, Ajustes → General o menú de la bandeja). Marca con **★** tus favoritos para que salgan 3 veces más seguido, y con **🔀** elige cuáles entran en el sorteo. No cambia con el chat abierto, en pantalla completa ni en el horario de descanso.
 - **Agregar personajes:** el botón **＋ Agregar personaje** flota abajo a la derecha en Ajustes → Personajes, siempre a la mano.
+- **Eliminar varios a la vez:** en Ajustes → Personajes pulsa **☑ Seleccionar varios**, toca los que quieras quitar y pulsa **🗑 Eliminar**. Sus imágenes y videos van a la Papelera de reciclaje (se pueden recuperar); tus archivos originales no se tocan.
 - **Varios personajes a la vez**, que de vez en cuando caminan uno hacia el otro, se saludan y platican.
 - **Reacciones:** celebran cuando terminas un Pomodoro o un pendiente, bostezan de noche y se ponen un adorno de temporada (Navidad, Halloween, Día de Muertos, tu cumpleaños…).
 - **Pantalla completa:** si juegas, ves un video o presentas, se ocultan y guardan los avisos para después.

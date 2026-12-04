@@ -138,12 +138,65 @@ function pintarPersonajes() {
     azar.addEventListener('click', (ev) => ev.stopPropagation());
     casilla.addEventListener('change', () => api.editarPersonaje({ id: p.id, enRotacion: casilla.checked }));
     ficha.append(estrella, azar);
-    ficha.addEventListener('click', () => { seleccionado = p.id; pintarPersonajes(); });
+    if (modoSeleccion) {
+      // Modo "Seleccionar varios": tocar marca o desmarca, sin abrir el editor.
+      ficha.classList.add('seleccionable');
+      ficha.classList.toggle('marcada', marcados.has(p.id));
+      ficha.addEventListener('click', () => {
+        if (marcados.has(p.id)) marcados.delete(p.id); else marcados.add(p.id);
+        ficha.classList.toggle('marcada', marcados.has(p.id));
+        actualizarBarraSeleccion();
+      });
+    } else {
+      ficha.addEventListener('click', () => { seleccionado = p.id; pintarPersonajes(); });
+    }
     lista.appendChild(ficha);
   }
   if (!estado.personajes.length) lista.innerHTML = '<p class="ayuda">Aún no hay personajes. Agrega una imagen para empezar.</p>';
+  // Quita de la selección los que ya no existen.
+  for (const id of [...marcados]) if (!estado.personajes.some(p => p.id === id)) marcados.delete(id);
+  actualizarBarraSeleccion();
   pintarEditor();
 }
+
+// ---------- Seleccionar varios para eliminarlos ----------
+
+let modoSeleccion = false;
+const marcados = new Set();
+
+function fijarModoSeleccion(activo) {
+  modoSeleccion = activo;
+  marcados.clear();
+  document.querySelector('#personajes').classList.toggle('modo-seleccion', activo);
+  $('#barra-seleccion').hidden = !activo;
+  $('#btn-agregar').hidden = activo;
+  $('#btn-seleccionar').classList.toggle('primario', activo);
+  $('#btn-seleccionar').textContent = activo ? '✓ Listo' : '☑ Seleccionar varios';
+  pintarPersonajes();
+}
+
+function actualizarBarraSeleccion() {
+  const n = marcados.size;
+  $('#sel-cuenta').textContent = n ? `${n} seleccionado${n === 1 ? '' : 's'}` : 'Toca los personajes que quieras eliminar';
+  $('#sel-eliminar').disabled = !n;
+  $('#sel-eliminar').textContent = n ? `🗑 Eliminar ${n}` : '🗑 Eliminar';
+  const todos = estado && estado.personajes.length && n === estado.personajes.length;
+  $('#sel-todos').textContent = todos ? 'Quitar selección' : 'Seleccionar todos';
+}
+
+$('#btn-seleccionar').addEventListener('click', () => fijarModoSeleccion(!modoSeleccion));
+$('#sel-cancelar').addEventListener('click', () => fijarModoSeleccion(false));
+$('#sel-todos').addEventListener('click', () => {
+  if (marcados.size === estado.personajes.length) marcados.clear();
+  else estado.personajes.forEach(p => marcados.add(p.id));
+  pintarPersonajes();
+});
+$('#sel-eliminar').addEventListener('click', async () => {
+  if (!marcados.size) return;
+  const r = await api.eliminarPersonajes([...marcados]);
+  if (r?.ok) fijarModoSeleccion(false); // el estado nuevo llega solo y repinta la lista
+});
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && modoSeleccion) fijarModoSeleccion(false); });
 
 function pintarEditor() {
   const p = estado.personajes.find(x => x.id === seleccionado);

@@ -274,17 +274,21 @@ function agregarPersonaje(rutaOrigen, nombre) {
   return p;
 }
 
-function eliminarPersonaje(id) {
+// Quita un personaje. Devuelve las rutas de sus archivos; con conservarArchivos
+// no los borra (el proceso principal los manda a la Papelera de reciclaje).
+function eliminarPersonaje(id, { conservarArchivos = false } = {}) {
   const p = buscarPersonaje(id);
-  if (!p) return;
-  borrarImagen(p.archivo);
-  Object.values(p.expresiones || {}).forEach(borrarImagen);
+  if (!p) return [];
+  const archivos = [p.archivo, ...Object.values(p.expresiones || {})].filter(Boolean);
+  if (!conservarArchivos) archivos.forEach(borrarImagen);
+  config.memoria = config.memoria.filter(m => m.personajeId !== id); // sus recuerdos propios
   config.personajes = config.personajes.filter(x => x.id !== id);
   config.enPantalla = config.enPantalla.filter(x => x !== id);
   delete config.posiciones[id];
   borrarConversacion(id);
   if (!config.enPantalla.length && config.personajes[0]) config.enPantalla = [config.personajes[0].id];
   guardar();
+  return archivos.map(a => path.join(DIR_PERSONAJES, a));
 }
 
 function sembrarIniciales() {

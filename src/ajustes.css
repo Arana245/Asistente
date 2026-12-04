@@ -219,3 +219,27 @@ input.corto { width: 70px; flex: none; }
 }
 .ficha .en-rotacion input { margin: 0; width: auto; accent-color: var(--rosa); cursor: pointer; }
 .ficha .en-rotacion.fuera { opacity: .6; }
+
+/* ---------- Seleccionar varios personajes para eliminarlos ---------- */
+.modo-seleccion .ficha .estrella, .modo-seleccion .ficha .en-rotacion { display: none; }
+.ficha.seleccionable { border-color: var(--borde); }
+.ficha.seleccionable::after {
+  content: ''; position: absolute; top: 6px; left: 6px; width: 22px; height: 22px; border-radius: 50%;
+  border: 2px solid var(--suave); background: var(--panel); box-sizing: border-box;
+}
+.ficha.marcada { border-color: #d04a4a; background: color-mix(in srgb, #d04a4a 8%, var(--panel)); }
+.ficha.marcada::after {
+  content: '✓'; border-color: #d04a4a; background: #d04a4a; color: #fff;
+  font-size: 14px; font-weight: 700; line-height: 18px; text-align: center;
+}
+.barra-seleccion {
+  position: fixed; left: 50%; bottom: 22px; transform: translateX(calc(-50% + 95px)); z-index: 21;
+  display: flex; align-items: center; gap: 8px; padding: 8px 10px 8px 16px;
+  background: var(--panel); border: 1px solid var(--borde); border-radius: 999px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, .22); white-space: nowrap;
+}
+.barra-seleccion #sel-cuenta { font-size: 13px; font-weight: 600; margin-right: 4px; }
+.barra-seleccion button { border-radius: 999px; }
+button.eliminar-lleno { background: #d04a4a; border-color: #d04a4a; color: #fff; font-weight: 600; }
+button.eliminar-lleno:disabled { opacity: .45; cursor: default; }
+.modo-seleccion #editor { display: none !important; } /* al seleccionar, solo la lista */
