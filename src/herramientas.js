@@ -241,7 +241,7 @@ async function ejecutar(nombre, entrada, ctx) {
       return ok ? 'Nota borrada.' : 'No encontré esa nota.';
     }
     case 'recordar_dato': {
-      const m = datos.recordarDato(cadena(e.dato, 'dato'), e.solo_este_personaje === true ? ctx.personajeId : null);
+      const m = datos.recordarDato(cadena(e.dato, 'dato'), e.solo_este_personaje === true ? (ctx.personajeReal || ctx.personajeId) : null);
       ctx.avisarCambio();
       return m ? `Guardado en la memoria (id ${m.id}).` : 'Ese dato ya estaba en la memoria.';
     }

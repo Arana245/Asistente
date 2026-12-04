@@ -135,6 +135,7 @@ contextBridge.exposeInMainWorld('asistente', {
   rotacionAhora: invocar('rotacion-ahora'),
   fijarProporcion: enviar('fijar-proporcion'),
   videoTermino: enviar('video-termino'),
+  navegarPersonaje: invocar('navegar-personaje'),
   alCorreoError: escuchar('correo-error'),
   alIrA: escuchar('ir-a'),
 });

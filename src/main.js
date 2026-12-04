@@ -140,11 +140,25 @@ function registrarProtocolo() {
 // Proporción ancho/alto de la ventana de cada personaje. Las fotos usan 0.62;
 // un video más ancho (por ejemplo, alguien que baila de lado a lado) pide
 // una ventana más ancha para poder ocupar todo el alto elegido.
+// ---------- Copias en pantalla ----------
+// Cada ventana tiene su propio identificador: el del personaje para la
+// primera copia y "personaje~xxxx" para las demás (si se permiten repetidos).
+const pid = (instancia) => String(instancia || '').split('~')[0];
+const personajeDeVentana = (instancia) => datos.buscarPersonaje(pid(instancia));
+const pidsEnPantalla = () => config().enPantalla.map(pid);
+function nuevaInstancia(personajeId, tambienOcupados = []) {
+  const ocupado = (x) => config().enPantalla.includes(x) || ventanas.has(x) || tambienOcupados.includes(x);
+  if (!ocupado(personajeId)) return personajeId;
+  let inst;
+  do inst = personajeId + '~' + Math.random().toString(36).slice(2, 6); while (ocupado(inst));
+  return inst;
+}
+
 const PROPORCION_NORMAL = 0.62;
 const proporciones = new Map(); // personajeId -> proporción pedida por su video
 function proporcionDe(id) {
   if (!id) return PROPORCION_NORMAL;
-  return proporciones.get(id) || datos.buscarPersonaje(id)?.proporcion || PROPORCION_NORMAL;
+  return proporciones.get(id) || personajeDeVentana(id)?.proporcion || PROPORCION_NORMAL;
 }
 
 function medidas(id) {
@@ -157,19 +171,21 @@ function medidas(id) {
 // El video de un personaje informa su forma real (sin el espacio vacío) y la
 // ventana se ensancha o vuelve a lo normal, con los pies en el mismo lugar.
 function fijarProporcion(id, proporcion) {
-  const p = datos.buscarPersonaje(id);
+  const p = personajeDeVentana(id);
   const v = ventanas.get(id);
   if (!p || !v) return;
   const nueva = Math.max(PROPORCION_NORMAL, Math.min(1.4, Number(proporcion) || PROPORCION_NORMAL));
   if (Math.abs(nueva - proporcionDe(id)) < 0.02) return;
+  const anchoAnterior = medidas(id).anchoPersonaje;
   proporciones.set(id, nueva);
   p.proporcion = Math.round(nueva * 1000) / 1000; // se recuerda para el próximo arranque
   datos.guardar();
   const { anchoPersonaje, alto } = medidas(id);
   const b = v.getBounds();
   const ancho = chatsAbiertos.has(id) ? anchoPersonaje + ANCHO_CHAT : anchoPersonaje;
-  // Crece hacia la izquierda conservando el borde derecho y los pies.
-  v.setBounds({ x: b.x + b.width - ancho, y: b.y + b.height - alto, width: ancho, height: alto });
+  // Conserva el centro del personaje y los pies (queda parado en el mismo punto).
+  const derecha = Math.round(b.x + b.width - anchoAnterior / 2 + anchoPersonaje / 2);
+  v.setBounds({ x: derecha - ancho, y: b.y + b.height - alto, width: ancho, height: alto });
   asegurarVisible(v);
   v.webContents.send('estado', estadoPublico(id));
 }
@@ -235,7 +251,7 @@ function crearVentana(id) {
 }
 
 function sincronizarVentanas() {
-  const deseados = new Set(config().enPantalla.filter(id => datos.buscarPersonaje(id)));
+  const deseados = new Set(config().enPantalla.filter(id => personajeDeVentana(id)));
   for (const [id, v] of ventanas) if (!deseados.has(id)) v.destroy();
   for (const id of deseados) if (!ventanas.has(id)) crearVentana(id);
   construirMenuBandeja();
@@ -284,9 +300,10 @@ function estadoPublico(id) {
   const c = config();
   return {
     nombreAsistente: c.nombreAsistente, nombreUsuario: c.nombreUsuario,
-    personaje: datos.personajePublico(datos.buscarPersonaje(id)),
+    personaje: datos.personajePublico(personajeDeVentana(id)),
     personajes: c.personajes.map(datos.personajePublico),
-    enPantalla: c.enPantalla,
+    enPantalla: c.enPantalla.map(pid), // ids de personaje (pueden repetirse)
+    permitirRepetidos: !!c.permitirRepetidos,
     expresionesDisponibles: datos.EXPRESIONES,
     proveedor: c.proveedor, modeloClaude: c.modeloClaude, modeloOllama: c.modeloOllama, urlOllama: c.urlOllama,
     tieneApiKey: !!datos.leerApiKey(),
@@ -447,6 +464,8 @@ function construirMenuBandeja() {
   const menu = Menu.buildFromTemplate([
     ...(act.fase === 'lista' ? [{ label: `⬆ Reiniciar para actualizar a la versión ${act.version}`, click: () => actualizador.instalarAhora() }, { type: 'separator' }] : []),
     { label: avisos.ocultarPersonajes() ? 'Personajes ocultos · horario activo' : algunaVisible ? 'Ocultar' : 'Mostrar', enabled: !avisos.ocultarPersonajes(), click: alternarVisibles },
+    { label: '⏭  Siguiente personaje', enabled: c.personajes.length > 1 && !!c.enPantalla.length, click: () => navegarPersonaje(1) },
+    { label: '⏮  Personaje anterior', enabled: c.enPantalla.length > 0 && (historiales.get(0)?.pos || 0) > 0, click: () => navegarPersonaje(-1) },
     { label: 'Comandos rápidos  (Ctrl + Shift + K)', click: abrirComandos },
     { label: 'Centro de avisos', click: () => abrirAjustes('avisos') },
     { label: 'Calendario', click: () => abrirAjustes('calendario') },
@@ -456,7 +475,7 @@ function construirMenuBandeja() {
       label: 'Personajes en pantalla',
       submenu: [
         ...c.personajes.map(p => ({
-          label: p.nombre, type: 'checkbox', checked: c.enPantalla.includes(p.id),
+          label: p.nombre, type: 'checkbox', checked: pidsEnPantalla().includes(p.id),
           click: (item) => mostrarPersonaje(p.id, item.checked),
         })),
         { type: 'separator' },
@@ -497,7 +516,7 @@ function construirMenuBandeja() {
         { label: 'Al terminar cada video', type: 'radio', checked: c.rotacion.activo && c.rotacion.modo === 'video', click: () => fijarRotacion({ activo: true, modo: 'video' }) },
         ...MINUTOS_ROTACION.map(n => ({ label: n === 1 ? 'Cada minuto' : `Cada ${n} minutos`, type: 'radio', checked: c.rotacion.activo && c.rotacion.modo !== 'video' && c.rotacion.minutos === n, click: () => fijarRotacion({ activo: true, minutos: n }) })),
         { type: 'separator' },
-        { label: 'Cambiar ahora', enabled: candidatosRotacion().length > 0, click: () => rotarPersonajes(true) },
+        { label: 'Cambiar ahora', enabled: candidatosRotacion().length > 0 || (c.permitirRepetidos && c.personajes.length > 1), click: () => rotarPersonajes(true) },
       ],
     },
     { label: 'Pasear por la pantalla', type: 'checkbox', checked: c.pasear, click: (i) => { c.pasear = i.checked; datos.guardar(); enviarEstado(); } },
@@ -560,7 +579,7 @@ function programarRotacion() {
     if (r.modo === 'video') {
       // Al terminar el video: aquí solo se atienden las fotos (cambian al minuto).
       for (const id of [...config().enPantalla]) {
-        if (datos.esVideo(datos.buscarPersonaje(id)?.archivo)) continue;
+        if (datos.esVideo(personajeDeVentana(id)?.archivo)) continue;
         if (Date.now() - (llegadaEnPantalla.get(id) || 0) >= ESPERA_FOTO_EN_MODO_VIDEO) rotarPersonajes(false, id);
       }
     } else if (Date.now() - ultimaRotacion >= r.minutos * 60000) rotarPersonajes(false);
@@ -585,29 +604,35 @@ function sortear(ids) {
   for (let i = 0; i < ids.length; i++) { r -= pesos[i]; if (r < 0) return i; }
   return ids.length - 1;
 }
-const candidatosRotacion = () => config().personajes.filter(p => entraEnRotacion(p) && !config().enPantalla.includes(p.id)).map(p => p.id);
+// Personajes que pueden reemplazar al del lugar indicado. Con repetidos
+// permitidos vale cualquiera menos el mismo; si no, solo los que no se ven.
+function candidatosRotacion(excluirPid = null) {
+  const visibles = pidsEnPantalla();
+  return config().personajes
+    .filter(p => entraEnRotacion(p) && p.id !== excluirPid && (config().permitirRepetidos || !visibles.includes(p.id)))
+    .map(p => p.id);
+}
 
 // Devuelve cuántos personajes cambiaron.
 function rotarPersonajes(manual, soloId = null) {
   const c = config();
   if (!manual && (chatsAbiertos.size || peticiones.size || asiento || enPantallaCompleta || avisos.ocultarPersonajes())) return 0;
-  const fuera = candidatosRotacion();
-  if (!fuera.length) return 0;
   const nuevos = [];
+  const elegidos = new Set(); // sin repetidos, que dos lugares no reciban al mismo
   let cambios = 0;
-  for (const id of c.enPantalla) {
-    const v = ventanas.get(id);
-    if ((soloId && id !== soloId) || !fuera.length || chatsAbiertos.has(id) || peticiones.has(id) || asiento?.id === id) { nuevos.push(id); continue; }
-    const otro = fuera.splice(sortear(fuera), 1)[0];
-    if (entraEnRotacion(datos.buscarPersonaje(id))) fuera.push(id); // el que se va puede volver después
-    // El nuevo aparece donde estaba el anterior (con los pies en el mismo lugar).
-    if (v && !v.isDestroyed()) {
-      const b = v.getBounds();
-      const xPersonaje = b.x + b.width - medidas(id).anchoPersonaje;
-      c.posiciones[otro] = { x: xPersonaje, y: b.y + b.height - medidas(id).alto };
-    } else if (c.posiciones[id]) c.posiciones[otro] = { ...c.posiciones[id] };
+  for (const [lugar, id] of c.enPantalla.entries()) {
+    if ((soloId && id !== soloId) || chatsAbiertos.has(id) || peticiones.has(id) || asiento?.id === id) { nuevos.push(id); continue; }
+    const opciones = candidatosRotacion(pid(id)).filter(x => c.permitirRepetidos || !elegidos.has(x));
+    if (!opciones.length) { nuevos.push(id); continue; }
+    const elegido = opciones[sortear(opciones)];
+    elegidos.add(elegido);
+    const otro = nuevaInstancia(elegido, nuevos);
+    // El nuevo aparece parado donde estaba el anterior (mismo centro y suelo).
+    const pos = posicionHeredada(id, otro);
+    if (pos) c.posiciones[otro] = pos;
     nuevos.push(otro);
     llegadosPorRotacion.add(otro);
+    registrarEnHistorial(lugar, pid(id), elegido);
     cambios++;
   }
   if (!cambios) return 0;
@@ -619,9 +644,97 @@ function rotarPersonajes(manual, soloId = null) {
   return cambios;
 }
 
+// ---------- Siguiente / anterior personaje ----------
+// Historial por lugar en pantalla (posición en enPantalla). Los cambios
+// automáticos también se anotan, así "Anterior" recupera uno que pasó rápido.
+
+const historiales = new Map(); // lugar -> { lista: [ids], pos }
+const MAX_HISTORIAL = 50;
+
+function historialDe(lugar, idActual) {
+  let h = historiales.get(lugar);
+  if (!h) { h = { lista: [idActual], pos: 0 }; historiales.set(lugar, h); }
+  else if (h.lista[h.pos] !== idActual) { h.lista.splice(h.pos + 1); h.lista.push(idActual); h.pos = h.lista.length - 1; }
+  return h;
+}
+
+function registrarEnHistorial(lugar, idViejo, idNuevo) {
+  const h = historialDe(lugar, idViejo);
+  h.lista.splice(h.pos + 1);
+  h.lista.push(idNuevo);
+  if (h.lista.length > MAX_HISTORIAL) h.lista.shift();
+  h.pos = h.lista.length - 1;
+}
+
+// Dónde poner a idNuevo para que quede parado en el mismo punto que idViejo:
+// mismo centro y mismo suelo (aunque sus ventanas tengan anchos distintos).
+function posicionHeredada(idViejo, idNuevo) {
+  const c = config();
+  const v = ventanas.get(idViejo);
+  if (v && !v.isDestroyed()) {
+    const b = v.getBounds();
+    const anchoViejo = medidas(idViejo).anchoPersonaje, anchoNuevo = medidas(idNuevo).anchoPersonaje;
+    const centro = b.x + b.width - anchoViejo / 2;
+    return { x: Math.round(centro - anchoNuevo / 2), y: b.y + b.height - medidas(idNuevo).alto };
+  }
+  return c.posiciones[idViejo] ? { ...c.posiciones[idViejo] } : null;
+}
+
+// Pone al personaje personajeNuevo en el lugar de idViejo, parado en el mismo punto.
+function reemplazarEnPantalla(lugar, idViejo, personajeNuevo) {
+  const c = config();
+  const idNuevo = nuevaInstancia(personajeNuevo);
+  const pos = posicionHeredada(idViejo, idNuevo);
+  if (pos) c.posiciones[idNuevo] = pos;
+  c.enPantalla[lugar] = idNuevo;
+  if (ultimaUsada === idViejo) ultimaUsada = idNuevo; // el mismo lugar sigue siendo el de referencia
+  llegadosPorRotacion.add(idNuevo);
+  ultimaRotacion = Date.now(); // el cambio automático vuelve a contar desde aquí
+  datos.guardar();
+  sincronizarVentanas();
+  enviarEstado();
+}
+
+// direccion: 1 = siguiente, -1 = anterior. idPersonaje: el que se cambia
+// (si no se indica, el principal). Devuelve { ok, nombre } o { ok: false, error }.
+function navegarPersonaje(direccion, idPersonaje = null) {
+  const c = config();
+  // Sin indicar cuál: el último que usaste (si sigue en pantalla) o el primero.
+  const idActual = idPersonaje && c.enPantalla.includes(idPersonaje) ? idPersonaje
+    : (ultimaUsada && c.enPantalla.includes(ultimaUsada) ? ultimaUsada : c.enPantalla[0]);
+  const lugar = c.enPantalla.indexOf(idActual);
+  if (lugar < 0) return { ok: false, error: 'No hay ningún personaje en pantalla.' };
+  if (asiento?.id === idActual) bajarDeVentana(idActual);
+  const pidActual = pid(idActual);
+  const h = historialDe(lugar, pidActual);
+  // Válido: existe, no es el mismo y (sin repetidos) no está ya en pantalla.
+  const valido = (id) => id && id !== pidActual && datos.buscarPersonaje(id) && (c.permitirRepetidos || !pidsEnPantalla().includes(id));
+  let destino = null;
+  if (direccion < 0) {
+    for (let p = h.pos - 1; p >= 0; p--) if (valido(h.lista[p])) { destino = h.lista[p]; h.pos = p; break; }
+    if (!destino) return { ok: false, error: 'No hay un personaje anterior todavía.' };
+  } else {
+    for (let p = h.pos + 1; p < h.lista.length; p++) if (valido(h.lista[p])) { destino = h.lista[p]; h.pos = p; break; }
+    if (!destino) {
+      // Uno nuevo al azar (favoritos más seguido, solo los marcados con 🔀;
+      // si no hay ninguno marcado, cualquiera de los demás).
+      let pool = candidatosRotacion(pidActual);
+      if (!pool.length) pool = c.personajes.map(p => p.id).filter(valido);
+      if (!pool.length) return { ok: false, error: 'No hay otros personajes para mostrar.' };
+      destino = pool[sortear(pool)];
+      registrarEnHistorial(lugar, pidActual, destino);
+    }
+  }
+  reemplazarEnPantalla(lugar, idActual, destino);
+  construirMenuBandeja();
+  return { ok: true, nombre: datos.buscarPersonaje(destino).nombre };
+}
+
+ipcMain.handle('navegar-personaje', (e, direccion) => navegarPersonaje(direccion < 0 ? -1 : 1, idDe(e)));
+
 function mostrarPersonaje(id, mostrar) {
   const c = config();
-  c.enPantalla = c.enPantalla.filter(x => x !== id);
+  c.enPantalla = c.enPantalla.filter(x => pid(x) !== id); // quita todas sus copias
   if (mostrar) c.enPantalla.push(id);
   datos.guardar();
   sincronizarVentanas();
@@ -722,7 +835,7 @@ ipcMain.handle('explicacion-accion', async (e, { modo }) => {
   peticionExplicacion?.abort();
   const control = new AbortController();
   peticionExplicacion = control;
-  const p = datos.buscarPersonaje(ventanaPrincipal()[0]) || config().personajes[0] || { id: '_rapido', nombre: 'Asistente', personalidad: '' };
+  const p = personajeDeVentana(ventanaPrincipal()[0]) || config().personajes[0] || { id: '_rapido', nombre: 'Asistente', personalidad: '' };
   try {
     await ia.conversar({
       personaje: { ...p, id: '_rapido' }, texto: instruccion, adjuntos: { portapapeles: textoExplicacion }, senal: control.signal,
@@ -846,7 +959,7 @@ function entregarAviso(aviso) {
   }
   // Los recordatorios y el Pomodoro también salen como notificación de Windows.
   if (!['bienestar', 'resumen', 'clima'].includes(aviso.tipo) && Notification.isSupported()) {
-    const p = datos.buscarPersonaje(id);
+    const p = personajeDeVentana(id);
     const n = new Notification({ title: p ? p.nombre : 'Asistente', body: aviso.texto, silent: false });
     n.on('click', () => { if (v && !avisos.ocultarPersonajes()) { v.showInactive(); v.webContents.send('abrir-chat'); } });
     n.show();
@@ -880,7 +993,12 @@ async function platicar() {
   if (enPantallaCompleta) return { ok: false, error: 'Hay una aplicación en pantalla completa.' };
   if (platicando) return { ok: false, error: 'Ya están platicando.' };
   platicando = true;
-  const [a, b] = ids.sort(() => Math.random() - 0.5).slice(0, 2).map(datos.buscarPersonaje);
+  // Dos personajes distintos (una copia no platica consigo misma). El id de
+  // cada uno es el de su ventana, así el diálogo sale en la ventana correcta.
+  const mezcla = ids.sort(() => Math.random() - 0.5);
+  const insA = mezcla[0], insB = mezcla.find(x => pid(x) !== pid(insA));
+  if (!insB) { platicando = false; return { ok: false, error: 'Los personajes en pantalla son el mismo: necesito dos distintos.' }; }
+  const a = { ...personajeDeVentana(insA), id: insA }, b = { ...personajeDeVentana(insB), id: insB };
   let lineas;
   try { lineas = await ia.generarDialogo(a, b); }
   catch (e) { platicando = false; console.warn('Plática:', e.message); return { ok: false, error: ia.mensajeDeError(e) }; }
@@ -1080,7 +1198,7 @@ ipcMain.handle('obtener-limites', (e) => {
     pantallaId: pantalla.id, pantallas: screen.getAllDisplays().map(d => ({ id: d.id, area: d.workArea })),
   };
 });
-ipcMain.handle('historial', (e) => datos.historialVisible(idDe(e)));
+ipcMain.handle('historial', (e) => datos.historialVisible(pid(idDe(e))));
 ipcMain.handle('leer-portapapeles', async () => (await sistema.leerPortapapeles()).slice(0, 20000));
 ipcMain.handle('capturar-pantalla', async (e) => {
   const v = ventanas.get(idDe(e));
@@ -1161,7 +1279,7 @@ ipcMain.handle('trivia-ia', async (_e, tema) => {
 
 ipcMain.handle('chat-enviar', async (e, { texto, adjuntos }) => {
   const id = idDe(e);
-  const p = datos.buscarPersonaje(id);
+  const p = personajeDeVentana(id); // las copias comparten conversación
   if (!p) return { ok: false, error: 'No hay personaje.' };
   ultimaUsada = id;
   peticiones.get(id)?.abort();
@@ -1180,6 +1298,7 @@ ipcMain.handle('chat-enviar', async (e, { texto, adjuntos }) => {
       alHerramienta: (nombre) => wc.send('chat-herramienta', nombre),
       ctx: {
         personajeId: id,
+        personajeReal: p.id,
         ventana: v,
         mostrarMonitor,
         activarEscena,
@@ -1198,7 +1317,7 @@ ipcMain.handle('chat-enviar', async (e, { texto, adjuntos }) => {
   }
 });
 ipcMain.on('chat-cancelar', (e) => peticiones.get(idDe(e))?.abort());
-ipcMain.on('chat-reiniciar', (e) => datos.borrarConversacion(idDe(e)));
+ipcMain.on('chat-reiniciar', (e) => datos.borrarConversacion(pid(idDe(e))));
 
 // ---------- IPC: ajustes ----------
 
@@ -1299,7 +1418,7 @@ ipcMain.handle('guardar-ajustes', (_e, cambios) => {
   const c = config();
   const permitidos = ['proveedor', 'modeloClaude', 'modeloOpenAI', 'modeloChatGPT', 'modeloOllama', 'urlOllama', 'tamano', 'siempreEncima', 'saludosAleatorios',
     'pasear', 'iniciarConWindows', 'ahorro', 'atajo', 'nombreAsistente', 'nombreUsuario', 'bienestar', 'platicarEntreEllos', 'pomodoro', 'voz', 'horarioDescanso',
-    'decoraciones', 'subirseVentanas', 'cambiarMonitor'];
+    'decoraciones', 'subirseVentanas', 'cambiarMonitor', 'permitirRepetidos'];
   if ('pantallaCompleta' in cambios) {
     c.pantallaCompleta = { ocultar: !!cambios.pantallaCompleta?.ocultar };
     aplicarPantallaCompleta(ayudante.pantallaCompleta());
@@ -1650,6 +1769,7 @@ ipcMain.handle('comando-ejecutar', async (_e, d = {}) => {
         break;
       }
       case 'escena': mensaje = (await activarEscena(d.texto)).split('\n')[0]; if (mensaje.startsWith('No encontré')) return { ok: false, error: mensaje }; break;
+      case 'siguiente': case 'anterior': { const r = navegarPersonaje(d.accion === 'siguiente' ? 1 : -1); if (!r.ok) return { ok: false, error: r.error }; mensaje = 'Ahora: ' + r.nombre; break; }
       case 'monitor': mostrarMonitor(!config().monitor.visible); mensaje = config().monitor.visible ? 'Panel de rendimiento visible.' : 'Panel de rendimiento oculto.'; break;
       case 'juegos': { abrirChatPrincipal(); const [, v] = ventanaPrincipal(); setTimeout(() => v?.webContents.send('juegos'), 600); break; }
       case 'resumen': await resumenDiario(true); break;
@@ -1752,6 +1872,72 @@ async function capturasDePrueba(dir) {
   const guardar = async (win, nombre) => fs.writeFileSync(path.join(dir, nombre), (await win.webContents.capturePage()).toPNG());
   const log = [];
   await esperar(3000);
+  if (process.env.ASISTENTE_PRUEBA_NAVEGAR) {
+    // Siguiente / anterior y botones sobre el personaje (se restaura al final).
+    const anotar = (k, val) => log.push(k + ' = ' + (typeof val === 'string' ? val : JSON.stringify(val)));
+    const antes = { enPantalla: [...config().enPantalla], posiciones: structuredClone(config().posiciones), permitirRepetidos: config().permitirRepetidos, marcas: config().personajes.map(p => ({ id: p.id, enRotacion: p.enRotacion })) };
+    try {
+      const actual = () => config().enPantalla[0];
+      const pies = () => { const id = actual(), b = ventanas.get(id)?.getBounds(); return b ? { izquierdaPersonaje: b.x + b.width - medidas(id).anchoPersonaje, centro: Math.round(b.x + b.width - medidas(id).anchoPersonaje / 2), suelo: b.y + b.height } : null; };
+      const a = actual(), piesA = pies();
+      const r1 = navegarPersonaje(1); await esperar(1200); const b = actual();
+      const r2 = navegarPersonaje(1); await esperar(1200); const c2 = actual();
+      const r3 = navegarPersonaje(-1); await esperar(1200);
+      anotar('siguiente, siguiente, anterior', { cambioA: r1.ok && b !== a, cambioB: r2.ok && c2 !== b, volvioAB: r3.ok && actual() === b, piesAntes: piesA, piesDespues: pies(), esVideo: [a, b].map(id => datos.esVideo(datos.buscarPersonaje(id)?.archivo)) });
+      const r4 = navegarPersonaje(-1); await esperar(1200);
+      anotar('anterior otra vez (vuelve al primero)', r4.ok && actual() === a);
+      const r5 = navegarPersonaje(-1);
+      anotar('anterior sin historial', r5);
+      const r6 = navegarPersonaje(1); await esperar(1200);
+      anotar('siguiente repite el historial', r6.ok && actual() === b);
+      // Botones sobre el personaje.
+      const v = ventanas.get(actual());
+      await v.webContents.executeJavaScript('mostrarNavegacion()');
+      await esperar(400);
+      anotar('botones visibles', await v.webContents.executeJavaScript('!navegar.hidden'));
+      await guardar(v, 'n1-botones.png');
+      const antesClic = actual();
+      await v.webContents.executeJavaScript(`document.querySelector('#nav-siguiente').click()`);
+      await esperar(1500);
+      anotar('clic en ⏭ cambió', actual() !== antesClic);
+      anotar('menú de la bandeja: anterior habilitado', (historiales.get(0)?.pos || 0) > 0);
+      // Repetidos: con la opción activa y solo 2 personajes en el sorteo, en
+      // pantalla (3 lugares) tienen que aparecer copias, cada una en su ventana.
+      config().permitirRepetidos = true;
+      const ps = config().personajes;
+      const sorteo = [ps[0].id, ps[1].id];
+      ps.forEach(p => { p.enRotacion = sorteo.includes(p.id); });
+      config().enPantalla = [ps[2].id, ps[3].id, ps[4].id];
+      sincronizarVentanas(); await esperar(1500);
+      let huboRepetidos = false, ventanasOk = true;
+      for (let i = 0; i < 4; i++) {
+        rotarPersonajes(true); await esperar(1300);
+        const pids = pidsEnPantalla();
+        if (new Set(pids).size < pids.length) huboRepetidos = true;
+        if (ventanas.size !== config().enPantalla.length || new Set(config().enPantalla).size !== config().enPantalla.length) ventanasOk = false;
+        if (!pids.every(x => sorteo.includes(x))) ventanasOk = false;
+      }
+      anotar('repetidos en pantalla', { huboRepetidos, cadaCopiaConSuVentana: ventanasOk, enPantalla: config().enPantalla, estadoParaAjustes: estadoPublico(config().enPantalla[0]).enPantalla });
+      const copia = config().enPantalla.find(x => x.includes('~'));
+      if (copia) anotar('la copia muestra al personaje correcto', await ventanas.get(copia).webContents.executeJavaScript('estado.personaje.id') === pid(copia));
+      // Eliminar un personaje que está dos veces en pantalla quita las dos copias.
+      const t = datos.agregarPersonaje(path.join(__dirname, 'icono.png'), 'Prueba copias');
+      config().enPantalla = [t.id, t.id + '~copia', config().enPantalla[0]];
+      sincronizarVentanas(); await esperar(1500);
+      const ventanasAntes = ventanas.size;
+      await eliminarPersonajes([t.id], { sinConfirmar: true }); await esperar(1200);
+      anotar('eliminar con 2 copias', { ventanasAntes, ventanasDespues: ventanas.size, quedanCopias: config().enPantalla.some(x => pid(x) === t.id) });
+    } catch (e) { anotar('ERROR', e.stack || e.message); }
+    finally {
+      config().permitirRepetidos = antes.permitirRepetidos;
+      for (const mk of antes.marcas) { const p = datos.buscarPersonaje(mk.id); if (!p) continue; if (mk.enRotacion === undefined) delete p.enRotacion; else p.enRotacion = mk.enRotacion; }
+      Object.assign(config(), { enPantalla: antes.enPantalla, posiciones: antes.posiciones });
+      datos.guardar(true);
+    }
+    fs.writeFileSync(path.join(dir, 'registro.txt'), log.join('\n'));
+    app.quit();
+    return;
+  }
   if (process.env.ASISTENTE_PRUEBA_MONITOR) {
     // Panel de rendimiento con temperaturas (se deja como estaba al terminar).
     const anotar = (k, val) => log.push(k + ' = ' + (typeof val === 'string' ? val : JSON.stringify(val)));

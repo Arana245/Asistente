@@ -345,3 +345,17 @@ body.modo-video #video-marco { display: block; }
 body.modo-video #lienzo, body.modo-video #imagen { display: none !important; }
 #figura.sobre #video-marco { filter: drop-shadow(0 0 6px rgba(232, 69, 124, .55)); }
 #figura.recibiendo #video-marco { filter: drop-shadow(0 0 10px rgba(232, 69, 124, .85)); }
+
+/* ---------- Botones ⏮ ⏭ sobre el personaje ---------- */
+#navegar {
+  position: absolute; left: 50%; bottom: 18%; transform: translateX(-50%); z-index: 4;
+  display: flex; gap: 6px; padding: 4px;
+  background: var(--panel); border: 1px solid var(--borde); border-radius: 999px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, .22);
+  animation: aparecer .18s ease-out;
+}
+#navegar button {
+  width: 34px; height: 30px; border: 0; border-radius: 999px; cursor: pointer;
+  background: transparent; color: var(--texto); font-size: 15px;
+}
+#navegar button:hover { background: var(--rosa); color: #fff; }

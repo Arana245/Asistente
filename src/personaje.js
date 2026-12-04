@@ -746,7 +746,30 @@ window.addEventListener('mousemove', (e) => {
   const enInteractivo = !!e.target.closest?.('.interactivo');
   figura.classList.toggle('sobre', enFigura);
   fijarIgnorar(!(enFigura || enInteractivo));
+  if (enFigura || e.target.closest?.('#navegar')) mostrarNavegacion();
 });
+
+// ---------- Botones ⏮ ⏭ (al pasar el ratón sobre el personaje) ----------
+// Aparecen sobre el personaje y se ocultan solos poco después de quitar el
+// ratón. Cambian al personaje anterior o al siguiente, en el mismo lugar.
+
+const navegar = $('#navegar');
+let temporizadorNavegar = null;
+function mostrarNavegacion() {
+  if (arrastre || modo === 'durmiendo' || (estado?.personajes?.length || 0) < 2) return;
+  navegar.hidden = false;
+  clearTimeout(temporizadorNavegar);
+  temporizadorNavegar = setTimeout(() => { if (!navegar.matches(':hover')) navegar.hidden = true; else mostrarNavegacion(); }, 1800);
+}
+async function navegarA(direccion) {
+  navegar.hidden = true;
+  const r = await api.navegarPersonaje(direccion);
+  if (!r?.ok && r?.error) mostrarGlobo(r.error, 3000);
+}
+$('#nav-anterior').addEventListener('click', (e) => { e.stopPropagation(); navegarA(-1); });
+$('#nav-siguiente').addEventListener('click', (e) => { e.stopPropagation(); navegarA(1); });
+// Que tocar los botones no cuente como clic ni arrastre del personaje.
+navegar.addEventListener('mousedown', (e) => e.stopPropagation());
 
 document.addEventListener('mouseleave', () => {
   if (!arrastre) { figura.classList.remove('sobre'); fijarIgnorar(true); }

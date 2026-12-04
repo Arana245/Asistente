@@ -470,7 +470,9 @@ function pintarRotacion(e) {
   const r = e.rotacion || {};
   const valor = !r.activo ? '0' : r.modo === 'video' ? 'video' : String(r.minutos);
   document.querySelectorAll('.sel-rotacion').forEach(sel => { if (document.activeElement !== sel) sel.value = valor; });
-  const candidatos = e.personajes.filter(p => p.enRotacion !== false && !e.enPantalla.includes(p.id)).length;
+  const candidatos = e.permitirRepetidos ? e.personajes.length - 1
+    : e.personajes.filter(p => p.enRotacion !== false && !e.enPantalla.includes(p.id)).length;
+  if (document.activeElement !== $('#permitir-repetidos')) $('#permitir-repetidos').checked = !!e.permitirRepetidos;
   for (const b of ['#rotacion-ahora', '#rotacion-ahora-p']) { const el = $(b); if (el) el.disabled = !candidatos; }
 }
 async function cambiarAhora(sel) {
@@ -479,6 +481,13 @@ async function cambiarAhora(sel) {
 }
 $('#rotacion-ahora').addEventListener('click', () => cambiarAhora('#resultado-rotacion'));
 $('#rotacion-ahora-p').addEventListener('click', () => cambiarAhora('#resultado-rotacion-p'));
+async function navegarDesdeAjustes(direccion) {
+  const r = await api.navegarPersonaje(direccion);
+  resultado('#resultado-rotacion-p', r.ok ? '✓ Ahora: ' + r.nombre : r.error, r.ok ? 'ok' : 'mal');
+}
+$('#nav-anterior-p').addEventListener('click', () => navegarDesdeAjustes(-1));
+$('#permitir-repetidos').addEventListener('change', (e) => api.guardarAjustes({ permitirRepetidos: e.target.checked }));
+$('#nav-siguiente-p').addEventListener('click', () => navegarDesdeAjustes(1));
 async function marcarTodosRotacion(incluir) {
   for (const p of estado.personajes) if ((p.enRotacion !== false) !== incluir) await api.editarPersonaje({ id: p.id, enRotacion: incluir });
   resultado('#resultado-rotacion-p', incluir ? '✓ Todos entran en el cambio al azar' : '✓ Ninguno entra en el cambio al azar', 'ok');

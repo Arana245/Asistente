@@ -72,6 +72,7 @@ const POR_DEFECTO = {
   estadisticas: { dias: {} },
   pantallaCompleta: { ocultar: true },
   monitor: { visible: false, x: null, y: null },
+  permitirRepetidos: false, // el mismo personaje puede estar varias veces en pantalla
   rotacion: { activo: false, minutos: 15, modo: 'tiempo' }, // cambiar de personaje al azar ('tiempo' o 'video')
   decoraciones: true,
   cumpleanos: '',           // 'MM-DD'
@@ -283,8 +284,9 @@ function eliminarPersonaje(id, { conservarArchivos = false } = {}) {
   if (!conservarArchivos) archivos.forEach(borrarImagen);
   config.memoria = config.memoria.filter(m => m.personajeId !== id); // sus recuerdos propios
   config.personajes = config.personajes.filter(x => x.id !== id);
-  config.enPantalla = config.enPantalla.filter(x => x !== id);
-  delete config.posiciones[id];
+  // Quita también sus copias en pantalla ("id~xxxx") y sus posiciones.
+  config.enPantalla = config.enPantalla.filter(x => x.split('~')[0] !== id);
+  for (const k of Object.keys(config.posiciones)) if (k.split('~')[0] === id) delete config.posiciones[k];
   borrarConversacion(id);
   if (!config.enPantalla.length && config.personajes[0]) config.enPantalla = [config.personajes[0].id];
   guardar();
