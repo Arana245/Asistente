@@ -72,6 +72,7 @@ const POR_DEFECTO = {
   estadisticas: { dias: {} },
   pantallaCompleta: { ocultar: true },
   monitor: { visible: false, x: null, y: null },
+  rotacion: { activo: false, minutos: 15 }, // cambiar de personaje al azar
   decoraciones: true,
   cumpleanos: '',           // 'MM-DD'
   actualizaciones: { auto: true },
@@ -107,7 +108,7 @@ function cargar() {
   c.calendario = { ...structuredClone(POR_DEFECTO.calendario), ...c.calendario };
   c.calendario.google = { ...structuredClone(POR_DEFECTO.calendario.google), ...c.calendario.google };
   c.calendario.microsoft = { ...structuredClone(POR_DEFECTO.calendario.microsoft), ...c.calendario.microsoft };
-  for (const k of ['clima', 'resumenManana', 'estadisticas', 'pantallaCompleta', 'actualizaciones', 'monitor', 'enfoque', 'celular']) {
+  for (const k of ['clima', 'resumenManana', 'estadisticas', 'pantallaCompleta', 'actualizaciones', 'monitor', 'enfoque', 'celular', 'rotacion']) {
     c[k] = { ...structuredClone(POR_DEFECTO[k]), ...(c[k] || {}) };
   }
   c.celular.tipos = { ...structuredClone(POR_DEFECTO.celular.tipos), ...(c.celular.tipos || {}) };

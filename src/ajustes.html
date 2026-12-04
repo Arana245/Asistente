@@ -495,6 +495,18 @@
             <option value="tripleextragrande">Triple extra grande</option>
           </select>
         </label>
+        <label>Cambiar de personaje al azar
+          <select id="rotacion">
+            <option value="0">No, dejar siempre el mismo</option>
+            <option value="5">Cada 5 minutos</option>
+            <option value="10">Cada 10 minutos</option>
+            <option value="15">Cada 15 minutos</option>
+            <option value="30">Cada 30 minutos</option>
+            <option value="60">Cada hora</option>
+          </select>
+        </label>
+        <div class="botones"><button id="rotacion-ahora" type="button">Cambiar ahora</button><span id="resultado-rotacion" class="resultado"></span></div>
+        <p class="ayuda">El nuevo personaje aparece en el mismo lugar. No cambia mientras tienes el chat abierto o en pantalla completa.</p>
         <label class="casilla"><input type="checkbox" id="ahorro"> Modo ahorro de energía (movimiento muy reducido, sin paseos ni seguimiento del cursor)</label>
         <label class="casilla"><input type="checkbox" id="pasear"> Dejar que caminen solos por la pantalla</label>
         <label class="casilla"><input type="checkbox" id="siempre-encima"> Mantener siempre encima de las demás ventanas</label>

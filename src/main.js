@@ -173,7 +173,9 @@ function crearVentana(id) {
   });
   if (config().siempreEncima) v.setAlwaysOnTop(true, 'floating');
   v.setIgnoreMouseEvents(true, { forward: true });
-  v.loadURL('app://local/index.html?id=' + encodeURIComponent(id));
+  // Los que llegan por un cambio al azar entran sin el saludo de bienvenida.
+  const porRotacion = llegadosPorRotacion.delete(id);
+  v.loadURL('app://local/index.html?id=' + encodeURIComponent(id) + (porRotacion ? '&rotacion=1' : ''));
   v.once('ready-to-show', () => {
     if (avisos.ocultarPersonajes()) { ocultosHorarioDescanso.add(id); v.hide(); }
     else if (enPantallaCompleta && config().pantallaCompleta.ocultar) { ocultosPantallaCompleta.add(id); v.hide(); }
@@ -274,6 +276,7 @@ function estadoPublico(id) {
     monitorVisible: !!c.monitor.visible,
     pantallaCompleta: c.pantallaCompleta,
     subirseVentanas: c.subirseVentanas !== false, cambiarMonitor: c.cambiarMonitor !== false,
+    rotacion: c.rotacion,
     sentada: asiento?.id === id,
     anchoPersonaje: medidas().anchoPersonaje, anchoChat: ANCHO_CHAT,
   };
@@ -456,6 +459,15 @@ function construirMenuBandeja() {
     },
     { label: 'Panel de rendimiento', type: 'checkbox', checked: !!c.monitor.visible, click: (i) => mostrarMonitor(i.checked) },
     { label: 'Modo ahorro de energía', type: 'checkbox', checked: !!c.ahorro, click: (i) => { c.ahorro = i.checked; datos.guardar(); enviarEstado(); } },
+    {
+      label: c.rotacion.activo ? `Cambiar de personaje al azar (cada ${c.rotacion.minutos} min)` : 'Cambiar de personaje al azar',
+      submenu: [
+        { label: 'Desactivado', type: 'radio', checked: !c.rotacion.activo, click: () => fijarRotacion({ activo: false }) },
+        ...[5, 10, 15, 30, 60].map(n => ({ label: `Cada ${n} minutos`, type: 'radio', checked: c.rotacion.activo && c.rotacion.minutos === n, click: () => fijarRotacion({ activo: true, minutos: n }) })),
+        { type: 'separator' },
+        { label: 'Cambiar ahora', enabled: c.personajes.length > c.enPantalla.length, click: () => rotarPersonajes(true) },
+      ],
+    },
     { label: 'Pasear por la pantalla', type: 'checkbox', checked: c.pasear, click: (i) => { c.pasear = i.checked; datos.guardar(); enviarEstado(); } },
     { label: 'Siempre encima', type: 'checkbox', checked: c.siempreEncima, click: (i) => { c.siempreEncima = i.checked; datos.guardar(); aplicarEncima(); enviarEstado(); } },
     { label: 'Ajustes…', click: () => abrirAjustes() },
@@ -474,6 +486,69 @@ function alternarVisibles() {
 
 function aplicarEncima() {
   for (const v of ventanas.values()) v.setAlwaysOnTop(config().siempreEncima, 'floating');
+}
+
+// ---------- Cambiar de personaje al azar ----------
+// Cada cierto tiempo, cada personaje en pantalla se cambia por otro al azar
+// (que no esté ya en pantalla) y aparece en el mismo lugar. No interrumpe:
+// espera si el chat está abierto, si está respondiendo, si está sobre una
+// ventana, en pantalla completa o en el horario de descanso.
+
+let temporizadorRotacion = null;
+const llegadosPorRotacion = new Set();
+let ultimaRotacion = Date.now();
+
+function fijarRotacion({ activo, minutos }) {
+  const r = config().rotacion;
+  r.activo = !!activo;
+  if ([5, 10, 15, 30, 60].includes(Number(minutos))) r.minutos = Number(minutos);
+  datos.guardar();
+  programarRotacion();
+  construirMenuBandeja();
+  enviarEstado();
+}
+
+function programarRotacion() {
+  clearInterval(temporizadorRotacion);
+  temporizadorRotacion = null;
+  ultimaRotacion = Date.now();
+  if (!config().rotacion.activo) return;
+  // Se revisa cada minuto (barato) y se cambia al cumplirse el tiempo.
+  temporizadorRotacion = setInterval(() => {
+    if (Date.now() - ultimaRotacion >= config().rotacion.minutos * 60000) rotarPersonajes(false);
+  }, 60000);
+}
+
+// Devuelve cuántos personajes cambiaron.
+function rotarPersonajes(manual) {
+  const c = config();
+  if (!manual && (chatsAbiertos.size || peticiones.size || asiento || enPantallaCompleta || avisos.ocultarPersonajes())) return 0;
+  const fuera = c.personajes.map(p => p.id).filter(id => !c.enPantalla.includes(id));
+  if (!fuera.length) return 0;
+  const nuevos = [];
+  let cambios = 0;
+  for (const id of c.enPantalla) {
+    const v = ventanas.get(id);
+    if (!fuera.length || chatsAbiertos.has(id) || peticiones.has(id) || asiento?.id === id) { nuevos.push(id); continue; }
+    const otro = fuera.splice(Math.floor(Math.random() * fuera.length), 1)[0];
+    fuera.push(id); // el que se va puede volver en el siguiente cambio
+    // El nuevo aparece donde estaba el anterior (con los pies en el mismo lugar).
+    if (v && !v.isDestroyed()) {
+      const b = v.getBounds();
+      const xPersonaje = b.x + b.width - medidas().anchoPersonaje;
+      c.posiciones[otro] = { x: xPersonaje, y: b.y + b.height - medidas().alto };
+    } else if (c.posiciones[id]) c.posiciones[otro] = { ...c.posiciones[id] };
+    nuevos.push(otro);
+    llegadosPorRotacion.add(otro);
+    cambios++;
+  }
+  if (!cambios) return 0;
+  c.enPantalla = nuevos;
+  ultimaRotacion = Date.now();
+  datos.guardar();
+  sincronizarVentanas();
+  enviarEstado();
+  return cambios;
 }
 
 function mostrarPersonaje(id, mostrar) {
@@ -1127,6 +1202,9 @@ ipcMain.handle('eliminar-personaje', async (_e, id) => {
 
 ipcMain.handle('mostrar-personaje', (_e, { id, mostrar }) => { mostrarPersonaje(id, mostrar); return true; });
 
+ipcMain.handle('rotacion-guardar', (_e, r) => { fijarRotacion(r || {}); return true; });
+ipcMain.handle('rotacion-ahora', () => ({ cambios: rotarPersonajes(true) }));
+
 ipcMain.handle('guardar-ajustes', (_e, cambios) => {
   const c = config();
   const permitidos = ['proveedor', 'modeloClaude', 'modeloOpenAI', 'modeloChatGPT', 'modeloOllama', 'urlOllama', 'tamano', 'siempreEncima', 'saludosAleatorios',
@@ -1584,6 +1662,41 @@ async function capturasDePrueba(dir) {
   const guardar = async (win, nombre) => fs.writeFileSync(path.join(dir, nombre), (await win.webContents.capturePage()).toPNG());
   const log = [];
   await esperar(3000);
+  if (process.env.ASISTENTE_PRUEBA_ROTACION) {
+    const anotar = (k, val) => log.push(k + ' = ' + (typeof val === 'string' ? val : JSON.stringify(val)));
+    const antes = { enPantalla: [...config().enPantalla], posiciones: structuredClone(config().posiciones), rotacion: { ...config().rotacion } };
+    try {
+      const pies = () => [...ventanas.entries()].map(([id, v]) => { const b = v.getBounds(); return { id, x: b.x, piso: b.y + b.height }; });
+      anotar('antes', pies());
+      let i = 0;
+      for (const v of ventanas.values()) await guardar(v, 'r0-antes-' + (i++) + '.png');
+      anotar('cambios', rotarPersonajes(true));
+      await esperar(2500);
+      const despues = pies();
+      anotar('después', despues);
+      anotar('ninguno repetido', new Set(config().enPantalla).size === config().enPantalla.length && config().enPantalla.every(id => !antes.enPantalla.includes(id)));
+      i = 0;
+      for (const v of ventanas.values()) await guardar(v, 'r1-despues-' + (i++) + '.png');
+      // Con el chat abierto no cambia (salvo que lo pidas a mano).
+      const [, v] = ventanaPrincipal();
+      v.webContents.send('abrir-chat'); await esperar(1500);
+      anotar('con chat abierto (automático)', rotarPersonajes(false));
+      v.webContents.executeJavaScript('document.querySelector("#btn-cerrar").click()'); await esperar(800);
+      // Temporizador: con el tiempo cumplido, el revisor de cada minuto cambia.
+      fijarRotacion({ activo: true, minutos: 5 });
+      ultimaRotacion = Date.now() - 6 * 60000;
+      const enAntes = [...config().enPantalla];
+      if (Date.now() - ultimaRotacion >= config().rotacion.minutos * 60000) rotarPersonajes(false);
+      anotar('por tiempo cambió', JSON.stringify(enAntes) !== JSON.stringify(config().enPantalla));
+    } catch (e) { anotar('ERROR', e.stack || e.message); }
+    finally {
+      Object.assign(config(), { enPantalla: antes.enPantalla, posiciones: antes.posiciones, rotacion: antes.rotacion });
+      datos.guardar(true);
+    }
+    fs.writeFileSync(path.join(dir, 'registro.txt'), log.join('\n'));
+    app.quit();
+    return;
+  }
   if (process.env.ASISTENTE_PRUEBA_VIDEO) {
     // Agrega un video WebM como personaje temporal, lo revisa y lo borra.
     const anotar = (k, val) => log.push(k + ' = ' + (typeof val === 'string' ? val : JSON.stringify(val)));
@@ -1964,6 +2077,7 @@ if (!app.requestSingleInstanceLock()) {
     enfoque.iniciar({ entregar: entregarAviso });
     ayudante.alVentana((va) => enfoque.alVentana(va));
     actualizarVigiaVentanas();
+    programarRotacion();
     registro.info('arranque', `Asistente ${app.getVersion()} iniciado.`);
     if (config().monitor.visible) crearMonitor();
     clima.iniciar({ entregar: entregarAviso });

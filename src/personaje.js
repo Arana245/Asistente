@@ -259,7 +259,7 @@ function pintarDecoracion() {
 
 api.obtenerEstado().then((e) => {
   aplicarEstado(e);
-  setTimeout(() => mostrarGlobo('¡Hola! Haz clic en mí para platicar.', 5000), 900);
+  if (!new URLSearchParams(location.search).has('rotacion')) setTimeout(() => mostrarGlobo('¡Hola! Haz clic en mí para platicar.', 5000), 900);
   programarSaludo();
   programarAccion(5000 + Math.random() * 5000);
 });

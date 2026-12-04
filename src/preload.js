@@ -130,6 +130,8 @@ contextBridge.exposeInMainWorld('asistente', {
   subirAVentana: invocar('subir-a-ventana'),
   subirConfirmar: invocar('subir-confirmar'),
   cambiarPantalla: invocar('cambiar-pantalla'),
+  rotacionGuardar: invocar('rotacion-guardar'),
+  rotacionAhora: invocar('rotacion-ahora'),
   alCorreoError: escuchar('correo-error'),
   alIrA: escuchar('ir-a'),
 });

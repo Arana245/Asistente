@@ -89,6 +89,8 @@ function aplicar(e) {
   $('#pantalla-completa').checked = e.pantallaCompleta?.ocultar !== false;
   $('#monitor-visible').checked = !!e.monitorVisible;
   $('#subirse-ventanas').checked = e.subirseVentanas !== false;
+  if (document.activeElement !== $('#rotacion')) $('#rotacion').value = e.rotacion?.activo ? String(e.rotacion.minutos) : '0';
+  $('#rotacion-ahora').disabled = e.personajes.length <= e.enPantalla.length;
   $('#cambiar-monitor').checked = e.cambiarMonitor !== false;
   if (!document.querySelector('#general').contains(document.activeElement)) {
     const h = e.horarioDescanso || {};
@@ -380,6 +382,11 @@ $('#siempre-encima').addEventListener('change', (e) => api.guardarAjustes({ siem
 $('#saludos').addEventListener('change', (e) => api.guardarAjustes({ saludosAleatorios: e.target.checked }));
 $('#inicio-windows').addEventListener('change', (e) => api.guardarAjustes({ iniciarConWindows: e.target.checked }));
 $('#monitor-visible').addEventListener('change', (e) => api.monitorMostrar(e.target.checked));
+$('#rotacion').addEventListener('change', (e) => { const n = Number(e.target.value); api.rotacionGuardar(n ? { activo: true, minutos: n } : { activo: false }); e.target.blur(); });
+$('#rotacion-ahora').addEventListener('click', async () => {
+  const r = await api.rotacionAhora();
+  resultado('#resultado-rotacion', r.cambios ? '✓ ¡Listo, mira tu escritorio!' : 'No hay otros personajes para cambiar.', r.cambios ? 'ok' : 'mal');
+});
 $('#subirse-ventanas').addEventListener('change', (e) => api.guardarAjustes({ subirseVentanas: e.target.checked }));
 $('#cambiar-monitor').addEventListener('change', (e) => api.guardarAjustes({ cambiarMonitor: e.target.checked }));
 $('#pantalla-completa').addEventListener('change', (e) => api.guardarAjustes({ pantallaCompleta: { ocultar: e.target.checked } }));
