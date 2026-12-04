@@ -86,7 +86,7 @@
         "provider": "github",
         "owner": "Arana245",
         "repo": "Asistente",
-        "releaseType": "release"
+        "releaseType": "draft"
       }
     ]
   }

@@ -1,6 +1,11 @@
-# Publica una versión: al subir una etiqueta como v1.2.0, GitHub compila el
+# Publica una versión: al subir una etiqueta como v1.4.0, GitHub compila el
 # instalador y crea el release con el instalador, su .blockmap y latest.yml
 # (lo que usan las actualizaciones automáticas).
+#
+# Primero se crea el release como borrador y electron-builder solo sube los
+# archivos a ese borrador; al final se publica. (Si electron-builder crea el
+# release, sube dos archivos a la vez, ambos intentan crearlo y uno falla con
+# "already_exists", dejando un release a medias.)
 name: Publicar versión
 
 on:
@@ -11,7 +16,7 @@ permissions:
   contents: write
 
 # Una publicación a la vez: si se suben dos etiquetas seguidas, la segunda
-# espera a que termine la primera (antes chocaban y dejaban releases a medias).
+# espera a que termine la primera.
 concurrency:
   group: publicar-version
   cancel-in-progress: false
@@ -19,6 +24,8 @@ concurrency:
 jobs:
   publicar:
     runs-on: windows-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -36,7 +43,21 @@ jobs:
         run: npm ci
       - name: Pruebas
         run: npm test
-      - name: Compilar y publicar
+      - name: Crear el release como borrador
+        shell: bash
+        run: |
+          if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
+              --title "Asistente ${GITHUB_REF_NAME#v}" --generate-notes
+          fi
+      - name: Compilar y subir los archivos al borrador
         run: npm run dist -- --publish always
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Comprobar los archivos y publicar
+        shell: bash
+        run: |
+          ARCHIVOS=$(gh release view "$GITHUB_REF_NAME" --json assets --jq '[.assets[].name] | join(",")')
+          echo "Archivos: $ARCHIVOS"
+          for f in "Asistente-Setup-${GITHUB_REF_NAME#v}.exe" "latest.yml"; do
+            case ",$ARCHIVOS," in *",$f,"*) ;; *) echo "Falta $f: no se publica."; exit 1;; esac
+          done
+          gh release edit "$GITHUB_REF_NAME" --draft=false --latest
