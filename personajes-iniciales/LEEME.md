@@ -1,5 +1,8 @@
-# Personajes iniciales
+# Personajes iniciales (solo desarrollo)
 
-Las imágenes que pongas en esta carpeta (PNG, JPG o WEBP) se importan como personajes la primera vez que se abre el asistente, si todavía no hay ninguno.
+Las imágenes que pongas en esta carpeta se cargan como personajes **solo en modo
+desarrollo** (`npm start`) y solo si todavía no hay ninguno.
 
-Las imágenes **no se suben al repositorio** (están excluidas en `.gitignore`), así que cada quien agrega las suyas. También se pueden agregar personajes en cualquier momento desde Ajustes → Personajes.
+**No se incluyen en el instalador ni en el repositorio**: así cada persona que
+instale el asistente empieza sin personajes y agrega los suyos desde
+Ajustes → Personajes (fotos PNG con fondo transparente o videos WebM con canal alfa).

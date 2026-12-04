@@ -1930,9 +1930,12 @@ if (!app.requestSingleInstanceLock()) {
     // Si estaba activado el inicio con Windows, se actualiza para que apunte
     // a este ejecutable (útil al pasar de la versión de desarrollo a la instalada).
     if (config().iniciarConWindows) aplicarInicioConWindows();
-    datos.sembrarIniciales();
+    // Solo en modo desarrollo: el instalador ya no lleva fotos de personajes.
+    if (!app.isPackaged) datos.sembrarIniciales();
     if (!config().enPantalla.length && config().personajes[0]) { config().enPantalla = [config().personajes[0].id]; datos.guardar(); }
     sincronizarVentanas();
+    // Primera vez sin personajes (otro equipo): se abre Ajustes para agregar uno.
+    if (!config().personajes.length && !process.env.ASISTENTE_CAPTURAS) setTimeout(() => abrirAjustes('personajes'), 1500);
 
     bandeja = new Tray(nativeImage.createFromPath(path.join(__dirname, 'icono.png')).resize({ width: 16, height: 16 }));
     bandeja.setToolTip('Asistente de escritorio');
