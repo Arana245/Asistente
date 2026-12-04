@@ -193,10 +193,81 @@ class Ayudante
 
                 Escribir(string.Format(CultureInfo.InvariantCulture, "medidas:{0:0.0};{1:0};{2:0.0};{3:0.0};{4:0.0}",
                     vCpu, vMem, Math.Min(100f, vDisco), Math.Min(100f, vRed), Math.Min(100f, vGpu)));
+                Escribir("temps:" + LeerTemperaturas());
             }
             catch { }
             Thread.Sleep(2000);
         }
+    }
+
+    // ---------- Temperaturas ----------
+    // Solo las que Windows deja leer sin administrador ni drivers extra:
+    // - Tarjetas NVIDIA, con la biblioteca nvml.dll que trae su driver.
+    // - "Zonas térmicas" ACPI de la placa, si el equipo las expone.
+    // (La temperatura real del procesador necesita un driver de bajo nivel con
+    // permisos de administrador, que no se usa.)
+
+    [DllImport("nvml.dll", EntryPoint = "nvmlInit_v2")] static extern int nvmlInit();
+    [DllImport("nvml.dll", EntryPoint = "nvmlDeviceGetCount_v2")] static extern int nvmlDeviceGetCount(out uint n);
+    [DllImport("nvml.dll", EntryPoint = "nvmlDeviceGetHandleByIndex_v2")] static extern int nvmlDeviceGetHandleByIndex(uint i, out IntPtr h);
+    [DllImport("nvml.dll", EntryPoint = "nvmlDeviceGetTemperature")] static extern int nvmlDeviceGetTemperature(IntPtr h, int sensor, out uint t);
+    [DllImport("nvml.dll", EntryPoint = "nvmlDeviceGetName")] static extern int nvmlDeviceGetName(IntPtr h, System.Text.StringBuilder nombre, uint largo);
+
+    static int estadoNvml = 0; // 0 sin probar, 1 disponible, -1 no hay
+    static readonly List<KeyValuePair<string, IntPtr>> gpusNvidia = new List<KeyValuePair<string, IntPtr>>();
+    static Categoria zonas = null;
+    static bool zonasProbadas = false;
+
+    static string LeerTemperaturas()
+    {
+        var partes = new List<string>();
+        if (estadoNvml == 0)
+        {
+            estadoNvml = -1;
+            try
+            {
+                uint n;
+                if (nvmlInit() == 0 && nvmlDeviceGetCount(out n) == 0)
+                {
+                    for (uint i = 0; i < n; i++)
+                    {
+                        IntPtr h;
+                        if (nvmlDeviceGetHandleByIndex(i, out h) != 0) continue;
+                        var nombre = new System.Text.StringBuilder(96);
+                        nvmlDeviceGetName(h, nombre, 96);
+                        gpusNvidia.Add(new KeyValuePair<string, IntPtr>(n > 1 ? "GPU " + (i + 1) : "GPU", h));
+                    }
+                    if (gpusNvidia.Count > 0) estadoNvml = 1;
+                }
+            }
+            catch { estadoNvml = -1; } // sin tarjeta NVIDIA o sin su driver
+        }
+        if (estadoNvml == 1)
+        {
+            foreach (var g in gpusNvidia)
+            {
+                uint t;
+                try { if (nvmlDeviceGetTemperature(g.Value, 0, out t) == 0 && t > 0 && t < 130) partes.Add(g.Key + "=" + t); } catch { }
+            }
+        }
+        if (!zonasProbadas)
+        {
+            zonasProbadas = true;
+            try { if (PerformanceCounterCategory.Exists("Thermal Zone Information")) zonas = new Categoria("Thermal Zone Information"); } catch { zonas = null; }
+        }
+        if (zonas != null)
+        {
+            // La temperatura de las zonas viene en kelvin (valor crudo).
+            var crudos = new Dictionary<string, float>();
+            zonas.Leer("Temperature", crudos, "Temperature");
+            int k = 0;
+            foreach (var kv in crudos)
+            {
+                float c = kv.Value - 273.15f;
+                if (c > 0 && c < 130) partes.Add((crudos.Count > 1 ? "Placa " + (++k) : "Placa") + "=" + Math.Round(c));
+            }
+        }
+        return string.Join(";", partes.ToArray());
     }
 
     // ---------- Ventanas ----------

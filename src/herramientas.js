@@ -172,7 +172,7 @@ const DEFINICIONES = [
   { name: 'ver_habitos', description: 'Muestra los hábitos del usuario: progreso de hoy, meta y racha de días seguidos.', input_schema: objeto({}) },
   {
     name: 'estado_de_la_pc',
-    description: 'Mide el uso actual de la PC (CPU, memoria, disco, red y GPU, en %), como el Administrador de tareas. Úsala para "¿por qué está lenta mi PC?", "¿cuánta memoria estoy usando?". También puede mostrar u ocultar el panel de rendimiento en pantalla.',
+    description: 'Mide el uso actual de la PC (CPU, memoria, disco, red y GPU, en %), como el Administrador de tareas, y las temperaturas disponibles (por ejemplo, la de la tarjeta de video). Úsala para "¿por qué está lenta mi PC?", "¿cuánta memoria estoy usando?". También puede mostrar u ocultar el panel de rendimiento en pantalla.',
     input_schema: objeto({ panel: { type: 'string', enum: ['sin_cambio', 'mostrar', 'ocultar'], description: '"mostrar"/"ocultar" el panel flotante si el usuario lo pide; si no, "sin_cambio".' } }),
   },
   {
@@ -332,7 +332,8 @@ async function ejecutar(nombre, entrada, ctx) {
       if (e.panel === 'mostrar' || e.panel === 'ocultar') ctx.mostrarMonitor?.(e.panel === 'mostrar');
       const m = await require('./ayudante').medidaActual();
       const r = (v) => Math.round(v);
-      return `Uso actual: CPU ${r(m.cpu)} %, memoria ${r(m.memoria)} %, disco ${r(m.disco)} %, red ${r(m.red)} %, GPU ${r(m.gpu)} %.`
+      const temps = (m.temps || []).map(t => `${t.nombre} ${r(t.valor)} °C`).join(', ');
+      return `Uso actual: CPU ${r(m.cpu)} %, memoria ${r(m.memoria)} %, disco ${r(m.disco)} %, red ${r(m.red)} %, GPU ${r(m.gpu)} %.${temps ? ` Temperaturas: ${temps}.` : ' (La temperatura del procesador no se puede leer sin permisos de administrador.)'}`
         + (e.panel === 'mostrar' ? ' Panel de rendimiento visible.' : e.panel === 'ocultar' ? ' Panel de rendimiento oculto.' : '');
     }
     case 'ver_estadisticas':

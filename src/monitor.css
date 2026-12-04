@@ -37,3 +37,6 @@ body { padding: 4px; font: 12px "Segoe UI Variable", "Segoe UI", system-ui, sans
 }
 #panel:hover #cerrar { opacity: 1; }
 #cerrar:hover { color: var(--texto); }
+
+/* Temperaturas: separadas por una línea un poco más marcada */
+.medida.temperatura:first-of-type, .medida[data-clave="gpu"] + .medida.temperatura { border-left: 2px solid var(--borde); }

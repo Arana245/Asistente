@@ -49,8 +49,14 @@ function iniciar(fn) {
     for (const l of lineas) {
       if (l.startsWith('medidas:')) {
         const [cpu, memoria, disco, red, gpu] = l.slice(8).split(';').map(Number);
-        ultimasMedidas = { cpu, memoria, disco, red, gpu, hora: Date.now() };
-        alMedidas(ultimasMedidas);
+        // Se avisa al llegar la línea de temperaturas, que viene justo después.
+        ultimasMedidas = { cpu, memoria, disco, red, gpu, temps: ultimasMedidas?.temps || [], hora: Date.now() };
+        continue;
+      }
+      if (l.startsWith('temps:')) {
+        // "temps:GPU=48;Placa=35" → [{ nombre: 'GPU', valor: 48 }, …]
+        const temps = l.slice(6).split(';').filter(Boolean).map(p => { const [nombre, v] = p.split('='); return { nombre, valor: Number(v) }; }).filter(t => Number.isFinite(t.valor));
+        if (ultimasMedidas) { ultimasMedidas.temps = temps; alMedidas(ultimasMedidas); }
         continue;
       }
       if (l.startsWith('ventana:')) { ventanaActiva = leerVentana(l); try { alVentana(ventanaActiva); } catch (e) { console.warn('Ventana activa:', e.message); } continue; }

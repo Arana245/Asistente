@@ -375,7 +375,7 @@ function abrirAjustes(seccion) {
 // está activado y el ayudante solo mide mientras se ve.
 
 let ventanaMonitor = null;
-const ANCHO_MONITOR = 380, ALTO_MONITOR = 54;
+const ANCHO_MONITOR = 380, ALTO_MONITOR = 54, ANCHO_TEMPERATURA = 72;
 
 function crearMonitor() {
   if (ventanaMonitor) return;
@@ -1752,6 +1752,24 @@ async function capturasDePrueba(dir) {
   const guardar = async (win, nombre) => fs.writeFileSync(path.join(dir, nombre), (await win.webContents.capturePage()).toPNG());
   const log = [];
   await esperar(3000);
+  if (process.env.ASISTENTE_PRUEBA_MONITOR) {
+    // Panel de rendimiento con temperaturas (se deja como estaba al terminar).
+    const anotar = (k, val) => log.push(k + ' = ' + (typeof val === 'string' ? val : JSON.stringify(val)));
+    const antes = config().monitor.visible;
+    try {
+      mostrarMonitor(true);
+      await esperar(8000);
+      anotar('medidas', await ayudante.medidaActual());
+      anotar('ventana del panel', ventanaMonitor.getBounds());
+      anotar('casillas', await ventanaMonitor.webContents.executeJavaScript(`[...document.querySelectorAll('.medida')].map(c => c.querySelector('.nombre').textContent + ': ' + c.querySelector('.valor').textContent).join(' | ')`));
+      await guardar(ventanaMonitor, 'm1-panel.png');
+      anotar('respuesta para la IA', await require('./herramientas').ejecutar('estado_de_la_pc', { panel: 'sin_cambio' }, { avisarCambio: () => {} }));
+    } catch (e) { anotar('ERROR', e.stack || e.message); }
+    finally { mostrarMonitor(antes); }
+    fs.writeFileSync(path.join(dir, 'registro.txt'), log.join('\n'));
+    app.quit();
+    return;
+  }
   if (process.env.ASISTENTE_PRUEBA_ELIMINAR) {
     // Crea 3 personajes temporales, los selecciona en Ajustes y los elimina juntos.
     const anotar = (k, val) => log.push(k + ' = ' + (typeof val === 'string' ? val : JSON.stringify(val)));
@@ -2221,7 +2239,14 @@ if (!app.requestSingleInstanceLock()) {
       if (v?.isVisible()) v.webContents.send('reaccion', { tipo: 'celebrar', texto: ['¡Bien hecho! 🎉', '¡Uno menos! ✨', '¡Eso es! 💪'][Math.floor(Math.random() * 3)] });
     };
     ayudante.iniciar(aplicarPantallaCompleta);
-    ayudante.alMedidas((m) => { if (ventanaMonitor && !ventanaMonitor.isDestroyed()) ventanaMonitor.webContents.send('medidas', m); });
+    ayudante.alMedidas((m) => {
+      if (!ventanaMonitor || ventanaMonitor.isDestroyed()) return;
+      // Una casilla más por cada temperatura disponible: la ventana se ensancha.
+      const ancho = ANCHO_MONITOR + (m.temps?.length || 0) * ANCHO_TEMPERATURA;
+      const [w] = ventanaMonitor.getSize();
+      if (w !== ancho) { const b = ventanaMonitor.getBounds(); ventanaMonitor.setBounds({ x: b.x + b.width - ancho, y: b.y, width: ancho, height: b.height }); } // crece hacia la izquierda
+      ventanaMonitor.webContents.send('medidas', m);
+    });
     enfoque.iniciar({ entregar: entregarAviso });
     ayudante.alVentana((va) => enfoque.alVentana(va));
     actualizarVigiaVentanas();

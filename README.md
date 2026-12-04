@@ -43,7 +43,7 @@ Pídeselo con tus palabras:
 - **Resumen de la mañana:** la primera vez que usas la PC cada día te saluda con tus eventos, pendientes, recordatorios, clima y correos sin leer. Los lunes incluye cómo te fue la semana.
 - **Música y volumen:** “pausa la música”, “siguiente canción”, “sube el volumen”.
 - **Archivos y carpetas:** “abre Descargas”, “busca el PDF de la factura de octubre”, “ordena mis Descargas” (siempre pide confirmación y se puede deshacer).
-- **Rendimiento de la PC:** “¿por qué está lenta mi PC?”, o activa el **panel de rendimiento** (CPU, memoria, disco, red y GPU, como el Administrador de tareas) desde el menú de la bandeja, Ajustes → General o Ctrl + Shift + K. Se puede mover arrastrándolo.
+- **Rendimiento de la PC:** “¿por qué está lenta mi PC?”, o activa el **panel de rendimiento** (CPU, memoria, disco, red y GPU, como el Administrador de tareas, más las **temperaturas** disponibles: la de tarjetas NVIDIA y las zonas térmicas de la placa si el equipo las expone; la del procesador no, porque Windows exige un driver con permisos de administrador) desde el menú de la bandeja, Ajustes → General o Ctrl + Shift + K. Se puede mover arrastrándolo.
 - **Estadísticas:** tiempo frente a la PC, Pomodoros y pendientes terminados por día (Ajustes → Estadísticas, o “¿cómo me fue esta semana?”).
 - **Notas y pendientes:** “anota que el viernes pago la luz”, “¿qué tengo pendiente?”, “ya pagué la luz”.
 - **Pomodoro:** “empieza un pomodoro”. Verás el tiempo sobre el personaje.
