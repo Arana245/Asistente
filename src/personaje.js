@@ -16,6 +16,7 @@ const giro = $('#giro');
 const lienzo = $('#lienzo');
 const imagen = $('#imagen');
 const video = $('#video');
+const marcoVideo = $('#video-marco');
 let modoVideo = false;      // el avatar actual es un video WebM
 let videoVolteado = false;
 const globo = $('#globo');
@@ -135,9 +136,10 @@ async function ponerVideo(url) {
   if (!modoVideo && animador?.listo === false && expresionActual) reiniciarClase(giro, 'girando', 280);
   modoVideo = true;
   document.body.classList.add('modo-video');
-  video.style.setProperty('--escala-video', videoVolteado ? -1 : 1);
+  marcoVideo.style.setProperty('--escala-video', videoVolteado ? -1 : 1);
   if (video.dataset.url !== url) {
     video.dataset.url = url;
+    recorteVideo = null; // se vuelve a calcular para el video nuevo
     video.src = url;
     await new Promise((resolve) => {
       const listo = () => { video.removeEventListener('loadeddata', listo); video.removeEventListener('error', listo); resolve(); };
@@ -147,6 +149,7 @@ async function ponerVideo(url) {
     if (video.error) { console.warn('No se pudo reproducir el video del personaje:', video.error.message || video.error.code); return; }
   }
   actualizarMascaraVideo();
+  acomodarVideo();
   actualizarReproduccion();
 }
 
@@ -158,6 +161,8 @@ function quitarVideo() {
   video.pause();
   video.removeAttribute('src'); delete video.dataset.url;
   video.load(); // libera el decodificador
+  // Si el personaje es una foto, la ventana vuelve a su forma normal.
+  if (!estado?.personaje?.video && ultimaProporcion !== null) { ultimaProporcion = null; api.fijarProporcion(0.62); }
 }
 
 // Silueta del cuadro actual (mismo formato que la de las imágenes).
@@ -171,7 +176,63 @@ function actualizarMascaraVideo() {
   const datos = new Uint8Array(ancho * alto);
   for (let i = 0; i < datos.length; i++) datos[i] = px[i * 4 + 3] > 40 ? 1 : 0;
   mascara = { ancho, alto, datos };
+  ampliarRecorte(datos, ancho, alto);
 }
+
+// ---------- Recorte automático del espacio vacío del video ----------
+// Muchos videos traen mucho espacio transparente alrededor de la figura.
+// Se junta la zona con figura de los cuadros que se van viendo (así no se
+// corta un brazo que se mueve) y el video se amplía para que esa zona llene
+// el tamaño elegido, como pasa con las fotos. No cambia el archivo.
+
+let ultimaProporcion = null;
+let recorteVideo = null; // { x0, y0, x1, y1 } en proporción del cuadro (0–1)
+
+function ampliarRecorte(datos, ancho, alto) {
+  // Se cuentan los píxeles con figura por columna y por fila, y solo valen las
+  // que tienen varios: así los píxeles sueltos de las orillas (pelo, ruido
+  // del canal alfa) no hacen que el recorte tome todo el cuadro.
+  const columnas = new Uint16Array(ancho), filas = new Uint16Array(alto);
+  for (let y = 0; y < alto; y++) for (let x = 0; x < ancho; x++) {
+    if (datos[y * ancho + x]) { columnas[x]++; filas[y]++; }
+  }
+  const minColumna = Math.max(3, Math.round(alto * 0.015)), minFila = Math.max(2, Math.round(ancho * 0.015));
+  let x0 = 0, x1 = ancho - 1, y0 = 0, y1 = alto - 1;
+  while (x0 < ancho && columnas[x0] < minColumna) x0++;
+  while (x1 >= 0 && columnas[x1] < minColumna) x1--;
+  while (y0 < alto && filas[y0] < minFila) y0++;
+  while (y1 >= 0 && filas[y1] < minFila) y1--;
+  if (x1 < x0 || y1 < y0) return; // cuadro vacío
+  // Un pequeño margen para no rozar el borde.
+  const m = 2;
+  const nuevo = { x0: Math.max(0, x0 - m) / ancho, y0: Math.max(0, y0 - m) / alto, x1: Math.min(ancho, x1 + 1 + m) / ancho, y1: Math.min(alto, y1 + 1 + m) / alto };
+  const r = recorteVideo;
+  if (!r) { recorteVideo = nuevo; acomodarVideo(); return; }
+  const unido = { x0: Math.min(r.x0, nuevo.x0), y0: Math.min(r.y0, nuevo.y0), x1: Math.max(r.x1, nuevo.x1), y1: Math.max(r.y1, nuevo.y1) };
+  // Solo se reacomoda si creció de verdad (evita saltitos por ruido).
+  if (r.x0 - unido.x0 > 0.01 || r.y0 - unido.y0 > 0.01 || unido.x1 - r.x1 > 0.01 || unido.y1 - r.y1 > 0.01) { recorteVideo = unido; acomodarVideo(); }
+}
+
+// Tamaño del marco y posición del video dentro, según el recorte.
+function acomodarVideo() {
+  if (!modoVideo || !video.videoWidth) return;
+  const r = recorteVideo || { x0: 0, y0: 0, x1: 1, y1: 1 };
+  const vw = video.videoWidth, vh = video.videoHeight;
+  const anchoZona = (r.x1 - r.x0) * vw, altoZona = (r.y1 - r.y0) * vh;
+  // Pide una ventana con la forma del video (sin el espacio vacío) para que
+  // pueda ocupar todo el alto elegido; si es angosto, se queda la normal.
+  const proporcion = Math.round((anchoZona / altoZona) * (0.97 / 0.92) * 100) / 100;
+  if (proporcion !== ultimaProporcion) { ultimaProporcion = proporcion; api.fijarProporcion(proporcion); }
+  const caja = figura.getBoundingClientRect();
+  const escala = Math.min((caja.width * 0.92) / anchoZona, (caja.height * 0.97) / altoZona);
+  if (!Number.isFinite(escala) || escala <= 0) return;
+  Object.assign(marcoVideo.style, { width: Math.round(anchoZona * escala) + 'px', height: Math.round(altoZona * escala) + 'px' });
+  Object.assign(video.style, {
+    width: Math.round(vw * escala) + 'px', height: Math.round(vh * escala) + 'px',
+    left: Math.round(-r.x0 * vw * escala) + 'px', top: Math.round(-r.y0 * vh * escala) + 'px',
+  });
+}
+window.addEventListener('resize', acomodarVideo);
 
 // Reproduce solo cuando hace falta: en pausa si duerme, en modo ahorro o
 // si la ventana no se ve (menos trabajo para el procesador).
@@ -338,7 +399,7 @@ function voltearHacia(dir) {
   if (modoVideo) {
     if (videoVolteado === voltear) return;
     reiniciarClase(giro, 'girando', 280);
-    setTimeout(() => { videoVolteado = voltear; video.style.setProperty('--escala-video', voltear ? -1 : 1); }, 140);
+    setTimeout(() => { videoVolteado = voltear; marcoVideo.style.setProperty('--escala-video', voltear ? -1 : 1); }, 140);
     return;
   }
   if (!animador) return;
@@ -483,7 +544,7 @@ function actualizarPose() {
   if (modoVideo) {
     // Video: solo una inclinación suave con CSS (y solo si cambió).
     const grados = Math.round(inclinar * 12 * 10) / 10;
-    if (grados !== ultimaInclinacionVideo) { ultimaInclinacionVideo = grados; video.style.setProperty('--inclinar-video', grados + 'deg'); }
+    if (grados !== ultimaInclinacionVideo) { ultimaInclinacionVideo = grados; marcoVideo.style.setProperty('--inclinar-video', grados + 'deg'); }
   } else if (animador) {
     animador.objetivo.inclinar = inclinar;
     animador.objetivo.hablar = enviando && textoActual ? 1 : 0;

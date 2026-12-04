@@ -331,15 +331,17 @@ html, body {
 
 /* ---------- Avatar de video (WebM VP9 con canal alfa) ---------- */
 /* El video ya trae su movimiento: se muestra tal cual (el navegador respeta
-   la transparencia) y la animación WebGL queda en pausa. Se voltea e inclina
-   con CSS, que lo hace la tarjeta de video sin costo extra. */
-#video {
-  display: none; max-height: 95%; max-width: 86%; object-fit: contain;
-  pointer-events: none; transform-origin: 50% 100%;
+   la transparencia) y la animación WebGL queda en pausa. El marco recorta el
+   espacio vacío alrededor de la figura (personaje.js calcula el recorte) y se
+   voltea e inclina con CSS, que lo hace la tarjeta de video sin costo extra. */
+#video-marco {
+  display: none; position: relative; overflow: hidden; flex: none;
+  transform-origin: 50% 100%;
   transform: rotate(var(--inclinar-video, 0deg)) scaleX(var(--escala-video, 1));
   transition: transform .35s ease, filter .2s;
 }
-body.modo-video #video { display: block; }
+#video { position: absolute; left: 0; top: 0; display: block; pointer-events: none; }
+body.modo-video #video-marco { display: block; }
 body.modo-video #lienzo, body.modo-video #imagen { display: none !important; }
-#figura.sobre #video { filter: drop-shadow(0 0 6px rgba(232, 69, 124, .55)); }
-#figura.recibiendo #video { filter: drop-shadow(0 0 10px rgba(232, 69, 124, .85)); }
+#figura.sobre #video-marco { filter: drop-shadow(0 0 6px rgba(232, 69, 124, .55)); }
+#figura.recibiendo #video-marco { filter: drop-shadow(0 0 10px rgba(232, 69, 124, .85)); }

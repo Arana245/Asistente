@@ -137,11 +137,41 @@ function registrarProtocolo() {
 
 // ---------- Ventanas de personajes ----------
 
-function medidas() {
+// Proporción ancho/alto de la ventana de cada personaje. Las fotos usan 0.62;
+// un video más ancho (por ejemplo, alguien que baila de lado a lado) pide
+// una ventana más ancha para poder ocupar todo el alto elegido.
+const PROPORCION_NORMAL = 0.62;
+const proporciones = new Map(); // personajeId -> proporción pedida por su video
+function proporcionDe(id) {
+  if (!id) return PROPORCION_NORMAL;
+  return proporciones.get(id) || datos.buscarPersonaje(id)?.proporcion || PROPORCION_NORMAL;
+}
+
+function medidas(id) {
   const disponible = screen.getPrimaryDisplay().workArea.height - 40; // 40 px para el globo
   const alto = Math.min(TAMANOS[config().tamano] || TAMANOS.mediano, disponible);
-  const anchoPersonaje = Math.round(alto * 0.62);
+  const anchoPersonaje = Math.round(alto * proporcionDe(id));
   return { anchoPersonaje, alto: alto + 40 };
+}
+
+// El video de un personaje informa su forma real (sin el espacio vacío) y la
+// ventana se ensancha o vuelve a lo normal, con los pies en el mismo lugar.
+function fijarProporcion(id, proporcion) {
+  const p = datos.buscarPersonaje(id);
+  const v = ventanas.get(id);
+  if (!p || !v) return;
+  const nueva = Math.max(PROPORCION_NORMAL, Math.min(1.4, Number(proporcion) || PROPORCION_NORMAL));
+  if (Math.abs(nueva - proporcionDe(id)) < 0.02) return;
+  proporciones.set(id, nueva);
+  p.proporcion = Math.round(nueva * 1000) / 1000; // se recuerda para el próximo arranque
+  datos.guardar();
+  const { anchoPersonaje, alto } = medidas(id);
+  const b = v.getBounds();
+  const ancho = chatsAbiertos.has(id) ? anchoPersonaje + ANCHO_CHAT : anchoPersonaje;
+  // Crece hacia la izquierda conservando el borde derecho y los pies.
+  v.setBounds({ x: b.x + b.width - ancho, y: b.y + b.height - alto, width: ancho, height: alto });
+  asegurarVisible(v);
+  v.webContents.send('estado', estadoPublico(id));
 }
 
 function idDe(evento) {
@@ -150,7 +180,7 @@ function idDe(evento) {
 }
 
 function crearVentana(id) {
-  const { anchoPersonaje, alto } = medidas();
+  const { anchoPersonaje, alto } = medidas(id);
   const area = screen.getPrimaryDisplay().workArea;
   let { x, y } = config().posiciones[id] || {};
   if (x === undefined) {
@@ -228,7 +258,7 @@ function asegurarVisible(v) {
 function fijarChatVisible(id, visible) {
   const v = ventanas.get(id);
   if (!v) return;
-  const { anchoPersonaje, alto } = medidas();
+  const { anchoPersonaje, alto } = medidas(id);
   const b = v.getBounds();
   const ancho = visible ? anchoPersonaje + ANCHO_CHAT : anchoPersonaje;
   const derecha = b.x + b.width;
@@ -240,7 +270,7 @@ function fijarChatVisible(id, visible) {
 // saldría por arriba de la pantalla, baja la ventana lo necesario.
 function aplicarTamano() {
   for (const [id, v] of ventanas) {
-    const { anchoPersonaje, alto } = medidas();
+    const { anchoPersonaje, alto } = medidas(id);
     const b = v.getBounds();
     const area = screen.getDisplayMatching(b).workArea;
     const ancho = chatsAbiertos.has(id) ? anchoPersonaje + ANCHO_CHAT : anchoPersonaje;
@@ -278,7 +308,7 @@ function estadoPublico(id) {
     subirseVentanas: c.subirseVentanas !== false, cambiarMonitor: c.cambiarMonitor !== false,
     rotacion: c.rotacion,
     sentada: asiento?.id === id,
-    anchoPersonaje: medidas().anchoPersonaje, anchoChat: ANCHO_CHAT,
+    anchoPersonaje: medidas(id).anchoPersonaje, anchoChat: ANCHO_CHAT,
   };
 }
 
@@ -535,8 +565,8 @@ function rotarPersonajes(manual) {
     // El nuevo aparece donde estaba el anterior (con los pies en el mismo lugar).
     if (v && !v.isDestroyed()) {
       const b = v.getBounds();
-      const xPersonaje = b.x + b.width - medidas().anchoPersonaje;
-      c.posiciones[otro] = { x: xPersonaje, y: b.y + b.height - medidas().alto };
+      const xPersonaje = b.x + b.width - medidas(id).anchoPersonaje;
+      c.posiciones[otro] = { x: xPersonaje, y: b.y + b.height - medidas(id).alto };
     } else if (c.posiciones[id]) c.posiciones[otro] = { ...c.posiciones[id] };
     nuevos.push(otro);
     llegadosPorRotacion.add(otro);
@@ -851,13 +881,14 @@ function seguirCursor() {
     if (!ventanas.size) return;
     const ahorro = config().ahorro;
     const c = screen.getCursorScreenPoint();
-    const { anchoPersonaje } = medidas();
+    // (el ancho de cada personaje puede variar: se calcula dentro del ciclo)
     for (const [id, v] of ventanas) {
       if (!v.isVisible()) continue;
       const b = v.getBounds();
       const dentro = c.x >= b.x && c.x < b.x + b.width && c.y >= b.y && c.y < b.y + b.height;
       const local = dentro ? { lx: c.x - b.x, ly: c.y - b.y } : {};
       if (ahorro) { if (dentro) v.webContents.send('cursor', { dx: 9999, dy: 9999, ...local }); continue; }
+      const { anchoPersonaje } = medidas(id);
       const dx = Math.round(c.x - (b.x + b.width - anchoPersonaje / 2));
       const dy = Math.round(c.y - (b.y + b.height * 0.25));
       const cerca = Math.abs(dx) < 500 && Math.abs(dy) < 500;
@@ -894,7 +925,7 @@ function ventanaParaSubirse(id) {
   if (!va || !v || va.maximizada || (!pruebaVentanaPropia && PROGRAMAS_PROPIOS.test(va.programa)) || !va.titulo) return null;
   if (/^(Program Manager|Barra de tareas|Taskbar)$/i.test(va.titulo)) return null;
   const r = aDip(va.rect);
-  const { anchoPersonaje } = medidas();
+  const { anchoPersonaje } = medidas(id);
   const b = v.getBounds();
   const area = screen.getDisplayMatching(r).workArea;
   if (r.width < anchoPersonaje * 1.3 || r.height < 120) return null;
@@ -906,7 +937,7 @@ function ventanaParaSubirse(id) {
 function colocarSobre(id, rect) {
   const v = ventanas.get(id);
   if (!v || !asiento) return;
-  const { anchoPersonaje } = medidas();
+  const { anchoPersonaje } = medidas(id);
   const b = v.getBounds();
   const min = rect.x - anchoPersonaje * 0.2, max = rect.x + rect.width - anchoPersonaje * 0.8;
   const izqPersonaje = Math.max(min, Math.min(max, rect.x + asiento.offset));
@@ -942,7 +973,7 @@ ipcMain.handle('subir-a-ventana', (e) => {
   if (!objetivo) return null;
   const v = ventanas.get(id);
   const b = v.getBounds();
-  const { anchoPersonaje } = medidas();
+  const { anchoPersonaje } = medidas(id);
   const r = objetivo.rect;
   const izq = r.x + Math.random() * Math.max(0, r.width - anchoPersonaje);
   return { hwnd: objetivo.hwnd, x: Math.round(izq + anchoPersonaje - b.width) };
@@ -954,7 +985,7 @@ ipcMain.handle('subir-confirmar', (e, hwnd) => {
   if (!objetivo || objetivo.hwnd !== hwnd || asiento) return false;
   const v = ventanas.get(id);
   const b = v.getBounds();
-  const { anchoPersonaje } = medidas();
+  const { anchoPersonaje } = medidas(id);
   asiento = { id, hwnd, rect: objetivo.rect, offset: b.x + b.width - anchoPersonaje - objetivo.rect.x };
   colocarSobre(id, objetivo.rect);
   ayudante.seguir(hwnd);
@@ -1202,6 +1233,7 @@ ipcMain.handle('eliminar-personaje', async (_e, id) => {
 
 ipcMain.handle('mostrar-personaje', (_e, { id, mostrar }) => { mostrarPersonaje(id, mostrar); return true; });
 
+ipcMain.on('fijar-proporcion', (e, proporcion) => fijarProporcion(idDe(e), proporcion));
 ipcMain.handle('rotacion-guardar', (_e, r) => { fijarRotacion(r || {}); return true; });
 ipcMain.handle('rotacion-ahora', () => ({ cambios: rotarPersonajes(true) }));
 
@@ -1728,6 +1760,8 @@ async function capturasDePrueba(dir) {
       cpu(); total(); await esperar(8000);
       anotar('CPU de la ventana (%)', Math.round(cpu() * 10) / 10);
       anotar('CPU de todo el asistente (%)', Math.round(total() * 10) / 10);
+      anotar('recorte y tamaño', await js(`({ recorte: recorteVideo && Object.fromEntries(Object.entries(recorteVideo).map(([k, x]) => [k, Math.round(x * 100) / 100])), marco: [marcoVideo.offsetWidth, marcoVideo.offsetHeight], ventana: [innerWidth, innerHeight], video: [video.videoWidth, video.videoHeight] })`));
+      await guardar(v, 'v4-recortado.png');
       abrirAjustes('personajes');
       await esperar(2500);
       await ventanaAjustes.webContents.executeJavaScript(`(() => { seleccionado = ${JSON.stringify(p.id)}; document.querySelector('#editor').dataset.id = ''; pintarPersonajes(); })()`);
