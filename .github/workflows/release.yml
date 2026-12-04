@@ -10,6 +10,12 @@ on:
 permissions:
   contents: write
 
+# Una publicación a la vez: si se suben dos etiquetas seguidas, la segunda
+# espera a que termine la primera (antes chocaban y dejaban releases a medias).
+concurrency:
+  group: publicar-version
+  cancel-in-progress: false
+
 jobs:
   publicar:
     runs-on: windows-latest
