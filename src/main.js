@@ -58,10 +58,10 @@ protocol.registerSchemesAsPrivileged([{
 }]);
 
 // Alto del personaje en px. Si no cabe en la pantalla, se limita al alto disponible.
-const TAMANOS = { pequeno: 360, mediano: 480, grande: 620, extragrande: 780, dobleextragrande: 960 };
+const TAMANOS = { pequeno: 360, mediano: 480, grande: 620, extragrande: 780, dobleextragrande: 960, tripleextragrande: 1150 };
 const NOMBRES_TAMANOS = [
   ['pequeno', 'Pequeño'], ['mediano', 'Mediano'], ['grande', 'Grande'],
-  ['extragrande', 'Extra grande'], ['dobleextragrande', 'Doble extra grande'],
+  ['extragrande', 'Extra grande'], ['dobleextragrande', 'Doble extra grande'], ['tripleextragrande', 'Triple extra grande'],
 ];
 const ANCHO_CHAT = 360;
 const DIR_SRC = __dirname;
