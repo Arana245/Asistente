@@ -229,6 +229,7 @@ function crearVentana(id) {
     if (asiento?.id === id) { asiento = null; ayudante.seguir(0); }
   });
   ventanas.set(id, v);
+  llegadaEnPantalla.set(id, Date.now());
   asegurarVisible(v);
   return v;
 }
@@ -490,12 +491,13 @@ function construirMenuBandeja() {
     { label: 'Panel de rendimiento', type: 'checkbox', checked: !!c.monitor.visible, click: (i) => mostrarMonitor(i.checked) },
     { label: 'Modo ahorro de energía', type: 'checkbox', checked: !!c.ahorro, click: (i) => { c.ahorro = i.checked; datos.guardar(); enviarEstado(); } },
     {
-      label: c.rotacion.activo ? `Cambiar de personaje al azar (cada ${c.rotacion.minutos} min)` : 'Cambiar de personaje al azar',
+      label: !c.rotacion.activo ? 'Cambiar de personaje al azar' : c.rotacion.modo === 'video' ? 'Cambiar de personaje al azar (al terminar el video)' : `Cambiar de personaje al azar (cada ${c.rotacion.minutos} min)`,
       submenu: [
         { label: 'Desactivado', type: 'radio', checked: !c.rotacion.activo, click: () => fijarRotacion({ activo: false }) },
-        ...[5, 10, 15, 30, 60].map(n => ({ label: `Cada ${n} minutos`, type: 'radio', checked: c.rotacion.activo && c.rotacion.minutos === n, click: () => fijarRotacion({ activo: true, minutos: n }) })),
+        { label: 'Al terminar cada video', type: 'radio', checked: c.rotacion.activo && c.rotacion.modo === 'video', click: () => fijarRotacion({ activo: true, modo: 'video' }) },
+        ...MINUTOS_ROTACION.map(n => ({ label: n === 1 ? 'Cada minuto' : `Cada ${n} minutos`, type: 'radio', checked: c.rotacion.activo && c.rotacion.modo !== 'video' && c.rotacion.minutos === n, click: () => fijarRotacion({ activo: true, minutos: n }) })),
         { type: 'separator' },
-        { label: 'Cambiar ahora', enabled: c.personajes.length > c.enPantalla.length, click: () => rotarPersonajes(true) },
+        { label: 'Cambiar ahora', enabled: candidatosRotacion().length > 0, click: () => rotarPersonajes(true) },
       ],
     },
     { label: 'Pasear por la pantalla', type: 'checkbox', checked: c.pasear, click: (i) => { c.pasear = i.checked; datos.guardar(); enviarEstado(); } },
@@ -528,10 +530,19 @@ let temporizadorRotacion = null;
 const llegadosPorRotacion = new Set();
 let ultimaRotacion = Date.now();
 
-function fijarRotacion({ activo, minutos }) {
+// modo: 'tiempo' (cada N minutos) o 'video' (al terminar cada video; las
+// fotos, que no terminan, cambian tras 1 minuto).
+const MINUTOS_ROTACION = [1, 5, 10, 15, 30, 60];
+const ESPERA_FOTO_EN_MODO_VIDEO = 60000;
+const MINIMO_EN_PANTALLA = 5000; // aunque el video sea muy corto
+const llegadaEnPantalla = new Map(); // personajeId -> cuándo apareció
+
+function fijarRotacion({ activo, minutos, modo }) {
   const r = config().rotacion;
   r.activo = !!activo;
-  if ([5, 10, 15, 30, 60].includes(Number(minutos))) r.minutos = Number(minutos);
+  if (MINUTOS_ROTACION.includes(Number(minutos))) r.minutos = Number(minutos);
+  if (modo === 'video' || modo === 'tiempo') r.modo = modo;
+  else if (minutos !== undefined) r.modo = 'tiempo';
   datos.guardar();
   programarRotacion();
   construirMenuBandeja();
@@ -543,25 +554,52 @@ function programarRotacion() {
   temporizadorRotacion = null;
   ultimaRotacion = Date.now();
   if (!config().rotacion.activo) return;
-  // Se revisa cada minuto (barato) y se cambia al cumplirse el tiempo.
+  // Se revisa cada 15 s (barato) y se cambia al cumplirse el tiempo.
   temporizadorRotacion = setInterval(() => {
-    if (Date.now() - ultimaRotacion >= config().rotacion.minutos * 60000) rotarPersonajes(false);
-  }, 60000);
+    const r = config().rotacion;
+    if (r.modo === 'video') {
+      // Al terminar el video: aquí solo se atienden las fotos (cambian al minuto).
+      for (const id of [...config().enPantalla]) {
+        if (datos.esVideo(datos.buscarPersonaje(id)?.archivo)) continue;
+        if (Date.now() - (llegadaEnPantalla.get(id) || 0) >= ESPERA_FOTO_EN_MODO_VIDEO) rotarPersonajes(false, id);
+      }
+    } else if (Date.now() - ultimaRotacion >= r.minutos * 60000) rotarPersonajes(false);
+  }, 15000);
 }
 
+// El video de un personaje llegó al final (antes de empezar otra vuelta).
+function alTerminarVideo(id) {
+  const r = config().rotacion;
+  if (!r.activo || r.modo !== 'video' || !config().enPantalla.includes(id)) return;
+  if (Date.now() - (llegadaEnPantalla.get(id) || 0) < MINIMO_EN_PANTALLA) return;
+  rotarPersonajes(false, id);
+}
+
+// Personajes que pueden salir en el cambio al azar (los marcados para eso).
+const entraEnRotacion = (p) => p && p.enRotacion !== false;
+// Los favoritos pesan el triple: salen más seguido, pero no siempre.
+const PESO_FAVORITO = 3;
+function sortear(ids) {
+  const pesos = ids.map(id => (datos.buscarPersonaje(id)?.favorito ? PESO_FAVORITO : 1));
+  let r = Math.random() * pesos.reduce((a, b) => a + b, 0);
+  for (let i = 0; i < ids.length; i++) { r -= pesos[i]; if (r < 0) return i; }
+  return ids.length - 1;
+}
+const candidatosRotacion = () => config().personajes.filter(p => entraEnRotacion(p) && !config().enPantalla.includes(p.id)).map(p => p.id);
+
 // Devuelve cuántos personajes cambiaron.
-function rotarPersonajes(manual) {
+function rotarPersonajes(manual, soloId = null) {
   const c = config();
   if (!manual && (chatsAbiertos.size || peticiones.size || asiento || enPantallaCompleta || avisos.ocultarPersonajes())) return 0;
-  const fuera = c.personajes.map(p => p.id).filter(id => !c.enPantalla.includes(id));
+  const fuera = candidatosRotacion();
   if (!fuera.length) return 0;
   const nuevos = [];
   let cambios = 0;
   for (const id of c.enPantalla) {
     const v = ventanas.get(id);
-    if (!fuera.length || chatsAbiertos.has(id) || peticiones.has(id) || asiento?.id === id) { nuevos.push(id); continue; }
-    const otro = fuera.splice(Math.floor(Math.random() * fuera.length), 1)[0];
-    fuera.push(id); // el que se va puede volver en el siguiente cambio
+    if ((soloId && id !== soloId) || !fuera.length || chatsAbiertos.has(id) || peticiones.has(id) || asiento?.id === id) { nuevos.push(id); continue; }
+    const otro = fuera.splice(sortear(fuera), 1)[0];
+    if (entraEnRotacion(datos.buscarPersonaje(id))) fuera.push(id); // el que se va puede volver después
     // El nuevo aparece donde estaba el anterior (con los pies en el mismo lugar).
     if (v && !v.isDestroyed()) {
       const b = v.getBounds();
@@ -1204,14 +1242,17 @@ ipcMain.handle('quitar-expresion', (_e, { id, clave }) => {
   return true;
 });
 
-ipcMain.handle('editar-personaje', (_e, { id, nombre, personalidad, estilo, temas }) => {
+ipcMain.handle('editar-personaje', (_e, { id, nombre, personalidad, estilo, temas, favorito, enRotacion }) => {
   const p = datos.buscarPersonaje(id);
   if (!p) return false;
   if (typeof nombre === 'string') p.nombre = nombre.trim().slice(0, 40) || p.nombre;
   if (typeof personalidad === 'string') p.personalidad = personalidad.trim().slice(0, 1500);
   if (typeof estilo === 'string') p.estilo = estilo.trim().slice(0, 500);
   if (typeof temas === 'string') p.temas = temas.trim().slice(0, 500);
+  if (typeof favorito === 'boolean') p.favorito = favorito;
+  if (typeof enRotacion === 'boolean') p.enRotacion = enRotacion;
   datos.guardar();
+  if (typeof favorito === 'boolean' || typeof enRotacion === 'boolean') construirMenuBandeja();
   enviarEstado();
   return true;
 });
@@ -1233,6 +1274,7 @@ ipcMain.handle('eliminar-personaje', async (_e, id) => {
 
 ipcMain.handle('mostrar-personaje', (_e, { id, mostrar }) => { mostrarPersonaje(id, mostrar); return true; });
 
+ipcMain.on('video-termino', (e) => alTerminarVideo(idDe(e)));
 ipcMain.on('fijar-proporcion', (e, proporcion) => fijarProporcion(idDe(e), proporcion));
 ipcMain.handle('rotacion-guardar', (_e, r) => { fijarRotacion(r || {}); return true; });
 ipcMain.handle('rotacion-ahora', () => ({ cambios: rotarPersonajes(true) }));
@@ -1696,36 +1738,57 @@ async function capturasDePrueba(dir) {
   await esperar(3000);
   if (process.env.ASISTENTE_PRUEBA_ROTACION) {
     const anotar = (k, val) => log.push(k + ' = ' + (typeof val === 'string' ? val : JSON.stringify(val)));
-    const antes = { enPantalla: [...config().enPantalla], posiciones: structuredClone(config().posiciones), rotacion: { ...config().rotacion } };
+    const antes = {
+      enPantalla: [...config().enPantalla], posiciones: structuredClone(config().posiciones), rotacion: { ...config().rotacion },
+      marcas: config().personajes.map(p => ({ id: p.id, favorito: p.favorito, enRotacion: p.enRotacion })),
+    };
     try {
-      const pies = () => [...ventanas.entries()].map(([id, v]) => { const b = v.getBounds(); return { id, x: b.x, piso: b.y + b.height }; });
-      anotar('antes', pies());
-      let i = 0;
-      for (const v of ventanas.values()) await guardar(v, 'r0-antes-' + (i++) + '.png');
-      anotar('cambios', rotarPersonajes(true));
+      const ps = config().personajes;
+      // 1) Sorteo: 2 favoritos, 2 excluidos, el resto normal.
+      const fuera = ps.filter(p => !config().enPantalla.includes(p.id));
+      fuera.forEach(p => { delete p.favorito; delete p.enRotacion; });
+      fuera[0].favorito = true; fuera[1].favorito = true;
+      fuera[2].enRotacion = false; fuera[3].enRotacion = false;
+      const cands = candidatosRotacion();
+      anotar('candidatos (sin los 2 excluidos)', cands.length + ' de ' + fuera.length);
+      anotar('excluidos fuera del sorteo', !cands.includes(fuera[2].id) && !cands.includes(fuera[3].id));
+      const cuenta = new Map();
+      for (let i = 0; i < 30000; i++) { const id = cands[sortear(cands)]; cuenta.set(id, (cuenta.get(id) || 0) + 1); }
+      const fav = ((cuenta.get(fuera[0].id) || 0) + (cuenta.get(fuera[1].id) || 0)) / 2;
+      const normales = cands.filter(id => id !== fuera[0].id && id !== fuera[1].id);
+      const normal = normales.reduce((a, id) => a + (cuenta.get(id) || 0), 0) / normales.length;
+      anotar('favorito vs normal (veces más)', Math.round(fav / normal * 100) / 100);
+      // 2) Al terminar el video (con el video real en pantalla).
+      const idAntes = config().enPantalla[0];
+      anotar('en pantalla es video', datos.esVideo(datos.buscarPersonaje(idAntes)?.archivo));
+      fijarRotacion({ activo: true, modo: 'video' });
+      const v = ventanas.get(idAntes);
+      const dur = await v.webContents.executeJavaScript('video.duration');
+      await v.webContents.executeJavaScript('video.currentTime = Math.max(0, video.duration - 4)'); // cerca del final
+      const t0 = Date.now();
+      let cambio = false;
+      while (Date.now() - t0 < 15000) { await esperar(500); if (config().enPantalla[0] !== idAntes) { cambio = true; break; } }
+      anotar('al terminar el video cambió', { cambio, duracionVideo: Math.round(dur), segundos: Math.round((Date.now() - t0) / 100) / 10, nuevoNoExcluido: !(config().enPantalla[0] === fuera[2].id || config().enPantalla[0] === fuera[3].id) });
+      anotar('menú de la bandeja', config().rotacion);
+      // 3) Ajustes con el botón flotante (bajando la página).
+      abrirAjustes('personajes');
       await esperar(2500);
-      const despues = pies();
-      anotar('después', despues);
-      anotar('ninguno repetido', new Set(config().enPantalla).size === config().enPantalla.length && config().enPantalla.every(id => !antes.enPantalla.includes(id)));
-      i = 0;
-      for (const v of ventanas.values()) await guardar(v, 'r1-despues-' + (i++) + '.png');
-      // Con el chat abierto no cambia (salvo que lo pidas a mano).
-      const [, v] = ventanaPrincipal();
-      v.webContents.send('abrir-chat'); await esperar(1500);
-      anotar('con chat abierto (automático)', rotarPersonajes(false));
-      v.webContents.executeJavaScript('document.querySelector("#btn-cerrar").click()'); await esperar(800);
-      // Temporizador: con el tiempo cumplido, el revisor de cada minuto cambia.
-      fijarRotacion({ activo: true, minutos: 5 });
-      ultimaRotacion = Date.now() - 6 * 60000;
-      const enAntes = [...config().enPantalla];
-      if (Date.now() - ultimaRotacion >= config().rotacion.minutos * 60000) rotarPersonajes(false);
-      anotar('por tiempo cambió', JSON.stringify(enAntes) !== JSON.stringify(config().enPantalla));
+      await ventanaAjustes.webContents.executeJavaScript('document.querySelector("main").scrollTop = 400');
+      await esperar(600);
+      await guardar(ventanaAjustes, 'p1-personajes.png');
+      anotar('botón flotante visible', await ventanaAjustes.webContents.executeJavaScript(`(() => { const b = document.querySelector('#btn-agregar'); const r = b.getBoundingClientRect(); return { dentroDeLaVentana: r.bottom <= innerHeight && r.top >= 0, posicion: getComputedStyle(b).position }; })()`));
+      anotar('opciones de cambio', await ventanaAjustes.webContents.executeJavaScript(`[...document.querySelectorAll('#rotacion-p option')].map(o => o.value).join(',') + ' | elegido: ' + document.querySelector('#rotacion-p').value + ' | estrellas: ' + document.querySelectorAll('.ficha .estrella').length + ' | casillas: ' + document.querySelectorAll('.ficha .en-rotacion input').length`));
     } catch (e) { anotar('ERROR', e.stack || e.message); }
     finally {
+      for (const mk of antes.marcas) {
+        const p = datos.buscarPersonaje(mk.id); if (!p) continue;
+        if (mk.favorito === undefined) delete p.favorito; else p.favorito = mk.favorito;
+        if (mk.enRotacion === undefined) delete p.enRotacion; else p.enRotacion = mk.enRotacion;
+      }
       Object.assign(config(), { enPantalla: antes.enPantalla, posiciones: antes.posiciones, rotacion: antes.rotacion });
       datos.guardar(true);
     }
-    fs.writeFileSync(path.join(dir, 'registro.txt'), log.join('\n'));
+    fs.writeFileSync(path.join(dir, 'registro.txt'), log.join(String.fromCharCode(10)));
     app.quit();
     return;
   }

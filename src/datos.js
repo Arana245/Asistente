@@ -72,7 +72,7 @@ const POR_DEFECTO = {
   estadisticas: { dias: {} },
   pantallaCompleta: { ocultar: true },
   monitor: { visible: false, x: null, y: null },
-  rotacion: { activo: false, minutos: 15 }, // cambiar de personaje al azar
+  rotacion: { activo: false, minutos: 15, modo: 'tiempo' }, // cambiar de personaje al azar ('tiempo' o 'video')
   decoraciones: true,
   cumpleanos: '',           // 'MM-DD'
   actualizaciones: { auto: true },
@@ -307,7 +307,7 @@ function personajePublico(p) {
   if (!p) return null;
   const expresiones = {};
   for (const [k, a] of Object.entries(p.expresiones || {})) expresiones[k] = urlImagen(a);
-  return { id: p.id, nombre: p.nombre, personalidad: p.personalidad, estilo: p.estilo || '', temas: p.temas || '', transparente: p.transparente, url: urlImagen(p.archivo), video: esVideo(p.archivo), expresiones };
+  return { id: p.id, nombre: p.nombre, personalidad: p.personalidad, estilo: p.estilo || '', temas: p.temas || '', transparente: p.transparente, url: urlImagen(p.archivo), video: esVideo(p.archivo), favorito: !!p.favorito, enRotacion: p.enRotacion !== false, expresiones };
 }
 
 // ---------- Memoria (datos sobre el usuario) ----------

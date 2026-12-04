@@ -247,6 +247,17 @@ function actualizarReproduccion() {
 }
 document.addEventListener('visibilitychange', actualizarReproduccion);
 
+// Fin del video: como se reproduce en bucle no hay evento 'ended'; se detecta
+// cuando el tiempo vuelve al principio. Sirve para "cambiar de personaje al
+// terminar el video" (el proceso principal decide si toca cambiar).
+let tiempoAnteriorVideo = 0;
+video.addEventListener('timeupdate', () => {
+  const t = video.currentTime;
+  const dio_la_vuelta = t + 0.3 < tiempoAnteriorVideo && tiempoAnteriorVideo > video.duration * 0.5;
+  tiempoAnteriorVideo = t;
+  if (dio_la_vuelta && modoVideo && expresionActual === 'normal' && estado?.personaje?.video) api.videoTermino();
+});
+
 // Rectángulo que ocupa el video dentro de su caja (object-fit: contain).
 function rectVideo() {
   if (!video.videoWidth) return null;

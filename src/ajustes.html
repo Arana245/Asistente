@@ -35,9 +35,17 @@
           <h2>Personajes</h2>
           <p class="ayuda">Usa imágenes PNG con fondo transparente (el espacio vacío alrededor se recorta solo) o <b>videos WebM con canal alfa (VP9)</b> para un personaje animado. Puedes tener varios personajes en pantalla a la vez.</p>
         </div>
-        <button id="btn-agregar" class="primario">+ Agregar personaje</button>
+      </div>
+      <div class="tarjeta barra-rotacion">
+        <label>🔀 Cambiar de personaje al azar
+          <select id="rotacion-p" class="sel-rotacion"></select>
+        </label>
+        <div class="botones"><button id="rotacion-ahora-p" type="button">Cambiar ahora</button><button id="rot-todos" type="button">Incluir todos</button><button id="rot-ninguno" type="button">Quitar todos</button><span id="resultado-rotacion-p" class="resultado"></span></div>
+        <p class="ayuda">Toca <b>☆</b> para marcar un favorito: los favoritos salen <b>3 veces más seguido</b>. La casilla <b>🔀</b> de cada personaje decide si entra en el cambio al azar.</p>
       </div>
       <div id="lista-personajes" class="rejilla"></div>
+      <!-- Botón flotante: siempre visible aunque bajes por la lista -->
+      <button id="btn-agregar" class="primario boton-flotante" title="Agregar personaje (foto PNG o video WebM)">＋ Agregar personaje</button>
 
       <div id="editor" class="tarjeta" hidden>
         <div class="editor-fila">
@@ -496,14 +504,7 @@
           </select>
         </label>
         <label>Cambiar de personaje al azar
-          <select id="rotacion">
-            <option value="0">No, dejar siempre el mismo</option>
-            <option value="5">Cada 5 minutos</option>
-            <option value="10">Cada 10 minutos</option>
-            <option value="15">Cada 15 minutos</option>
-            <option value="30">Cada 30 minutos</option>
-            <option value="60">Cada hora</option>
-          </select>
+          <select id="rotacion" class="sel-rotacion"></select>
         </label>
         <div class="botones"><button id="rotacion-ahora" type="button">Cambiar ahora</button><span id="resultado-rotacion" class="resultado"></span></div>
         <p class="ayuda">El nuevo personaje aparece en el mismo lugar. No cambia mientras tienes el chat abierto o en pantalla completa.</p>

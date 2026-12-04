@@ -89,8 +89,7 @@ function aplicar(e) {
   $('#pantalla-completa').checked = e.pantallaCompleta?.ocultar !== false;
   $('#monitor-visible').checked = !!e.monitorVisible;
   $('#subirse-ventanas').checked = e.subirseVentanas !== false;
-  if (document.activeElement !== $('#rotacion')) $('#rotacion').value = e.rotacion?.activo ? String(e.rotacion.minutos) : '0';
-  $('#rotacion-ahora').disabled = e.personajes.length <= e.enPantalla.length;
+  pintarRotacion(e);
   $('#cambiar-monitor').checked = e.cambiarMonitor !== false;
   if (!document.querySelector('#general').contains(document.activeElement)) {
     const h = e.horarioDescanso || {};
@@ -123,6 +122,22 @@ function pintarPersonajes() {
     // Los videos solo se reproducen al pasar el ratón (no gastan si no los miras).
     if (p.video) { ficha.addEventListener('mouseenter', () => vista.play().catch(() => {})); ficha.addEventListener('mouseleave', () => vista.pause()); }
     ficha.querySelector('.nombre').textContent = p.nombre;
+    // Favorito (★) y si entra en el cambio al azar (🔀). No seleccionan la ficha.
+    const estrella = document.createElement('button');
+    estrella.type = 'button';
+    estrella.className = 'estrella' + (p.favorito ? ' activa' : '');
+    estrella.textContent = p.favorito ? '★' : '☆';
+    estrella.title = p.favorito ? 'Quitar de favoritos' : 'Marcar como favorito (sale más seguido)';
+    estrella.addEventListener('click', (ev) => { ev.stopPropagation(); api.editarPersonaje({ id: p.id, favorito: !p.favorito }); });
+    const azar = document.createElement('label');
+    azar.className = 'en-rotacion' + (p.enRotacion === false ? ' fuera' : '');
+    azar.title = 'Entra en el cambio de personaje al azar';
+    azar.innerHTML = '<input type="checkbox"> 🔀 Al azar';
+    const casilla = azar.querySelector('input');
+    casilla.checked = p.enRotacion !== false;
+    azar.addEventListener('click', (ev) => ev.stopPropagation());
+    casilla.addEventListener('change', () => api.editarPersonaje({ id: p.id, enRotacion: casilla.checked }));
+    ficha.append(estrella, azar);
     ficha.addEventListener('click', () => { seleccionado = p.id; pintarPersonajes(); });
     lista.appendChild(ficha);
   }
@@ -382,11 +397,41 @@ $('#siempre-encima').addEventListener('change', (e) => api.guardarAjustes({ siem
 $('#saludos').addEventListener('change', (e) => api.guardarAjustes({ saludosAleatorios: e.target.checked }));
 $('#inicio-windows').addEventListener('change', (e) => api.guardarAjustes({ iniciarConWindows: e.target.checked }));
 $('#monitor-visible').addEventListener('change', (e) => api.monitorMostrar(e.target.checked));
-$('#rotacion').addEventListener('change', (e) => { const n = Number(e.target.value); api.rotacionGuardar(n ? { activo: true, minutos: n } : { activo: false }); e.target.blur(); });
-$('#rotacion-ahora').addEventListener('click', async () => {
-  const r = await api.rotacionAhora();
-  resultado('#resultado-rotacion', r.cambios ? '✓ ¡Listo, mira tu escritorio!' : 'No hay otros personajes para cambiar.', r.cambios ? 'ok' : 'mal');
+// ---------- Cambio de personaje al azar (en General y en Personajes) ----------
+
+const OPCIONES_ROTACION = [
+  ['0', 'No, dejar siempre el mismo'],
+  ['video', 'Al terminar cada video (las fotos, cada minuto)'],
+  ['1', 'Cada minuto'], ['5', 'Cada 5 minutos'], ['10', 'Cada 10 minutos'],
+  ['15', 'Cada 15 minutos'], ['30', 'Cada 30 minutos'], ['60', 'Cada hora'],
+];
+document.querySelectorAll('.sel-rotacion').forEach(sel => {
+  sel.innerHTML = OPCIONES_ROTACION.map(([v, t]) => `<option value="${v}">${t}</option>`).join('');
+  sel.addEventListener('change', () => {
+    const v = sel.value;
+    api.rotacionGuardar(v === '0' ? { activo: false } : v === 'video' ? { activo: true, modo: 'video' } : { activo: true, minutos: Number(v) });
+    sel.blur();
+  });
 });
+function pintarRotacion(e) {
+  const r = e.rotacion || {};
+  const valor = !r.activo ? '0' : r.modo === 'video' ? 'video' : String(r.minutos);
+  document.querySelectorAll('.sel-rotacion').forEach(sel => { if (document.activeElement !== sel) sel.value = valor; });
+  const candidatos = e.personajes.filter(p => p.enRotacion !== false && !e.enPantalla.includes(p.id)).length;
+  for (const b of ['#rotacion-ahora', '#rotacion-ahora-p']) { const el = $(b); if (el) el.disabled = !candidatos; }
+}
+async function cambiarAhora(sel) {
+  const r = await api.rotacionAhora();
+  resultado(sel, r.cambios ? '✓ ¡Listo, mira tu escritorio!' : 'No hay otros personajes marcados con 🔀 para cambiar.', r.cambios ? 'ok' : 'mal');
+}
+$('#rotacion-ahora').addEventListener('click', () => cambiarAhora('#resultado-rotacion'));
+$('#rotacion-ahora-p').addEventListener('click', () => cambiarAhora('#resultado-rotacion-p'));
+async function marcarTodosRotacion(incluir) {
+  for (const p of estado.personajes) if ((p.enRotacion !== false) !== incluir) await api.editarPersonaje({ id: p.id, enRotacion: incluir });
+  resultado('#resultado-rotacion-p', incluir ? '✓ Todos entran en el cambio al azar' : '✓ Ninguno entra en el cambio al azar', 'ok');
+}
+$('#rot-todos').addEventListener('click', () => marcarTodosRotacion(true));
+$('#rot-ninguno').addEventListener('click', () => marcarTodosRotacion(false));
 $('#subirse-ventanas').addEventListener('change', (e) => api.guardarAjustes({ subirseVentanas: e.target.checked }));
 $('#cambiar-monitor').addEventListener('change', (e) => api.guardarAjustes({ cambiarMonitor: e.target.checked }));
 $('#pantalla-completa').addEventListener('change', (e) => api.guardarAjustes({ pantallaCompleta: { ocultar: e.target.checked } }));

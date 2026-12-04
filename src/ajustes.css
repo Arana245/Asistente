@@ -195,3 +195,27 @@ input.corto { width: 70px; flex: none; }
 .opciones-proveedor.dos { grid-template-columns: repeat(2, 1fr); }
 #resultados-conv mark { background: #fde68a; color: inherit; border-radius: 3px; padding: 0 1px; }
 #resultados-conv .frag { display: block; }
+
+/* ---------- Personajes: botón flotante, favoritos y cambio al azar ---------- */
+.boton-flotante {
+  position: fixed; right: 28px; bottom: 24px; z-index: 20;
+  padding: 12px 20px; border-radius: 999px; font-size: 15px; font-weight: 600;
+  box-shadow: 0 8px 24px rgba(232, 69, 124, .35), 0 2px 6px rgba(0, 0, 0, .15);
+  transition: transform .15s, box-shadow .15s;
+}
+.boton-flotante:hover { transform: translateY(-2px); box-shadow: 0 12px 28px rgba(232, 69, 124, .45), 0 3px 8px rgba(0, 0, 0, .18); }
+#personajes { padding-bottom: 80px; } /* que el botón no tape la última fila */
+.barra-rotacion { margin-top: 12px; }
+.ficha .estrella {
+  position: absolute; top: 4px; left: 6px; z-index: 1;
+  border: 0; background: transparent; cursor: pointer; padding: 2px 4px;
+  font-size: 20px; line-height: 1; color: var(--suave); border-radius: 6px;
+}
+.ficha .estrella:hover { background: var(--fondo); }
+.ficha .estrella.activa { color: #f5b301; text-shadow: 0 1px 2px rgba(0, 0, 0, .2); }
+.ficha .en-rotacion {
+  display: flex; flex-direction: row; align-items: center; justify-content: center; gap: 4px;
+  margin-top: 6px; font-size: 12px; color: var(--suave); cursor: pointer; user-select: none;
+}
+.ficha .en-rotacion input { margin: 0; width: auto; accent-color: var(--rosa); cursor: pointer; }
+.ficha .en-rotacion.fuera { opacity: .6; }
