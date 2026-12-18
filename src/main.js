@@ -209,6 +209,11 @@ function idDe(evento) {
 function seguirEnHyprland(v) {
   const linux = require('./linux');
   let ocupado = false, pendiente = false;
+  // Con XWayland, Electron puede creer que la ventana está en 0,0 (es lo que
+  // le informa X al aparecer) aunque no sea así; si se le creía, se le pedía a
+  // Hyprland llevarla a la esquina. La app recuerda dónde quiere cada
+  // personaje y eso es lo que responde getBounds() y lo que se manda.
+  let deseado = { ...v.getBounds() }; // lo pedido al crearla (aún sin mostrar)
   const sincronizar = async () => {
     if (v.isDestroyed()) return;
     if (ocupado) { pendiente = true; return; }
@@ -216,17 +221,24 @@ function seguirEnHyprland(v) {
     try {
       // Al aparecer, Hyprland tarda un poco en conocer la ventana: se reintenta.
       for (let i = 0; i < 10 && !v.isDestroyed(); i++) {
-        if (await linux.acomodarEnHyprland(v.getTitle(), v.getBounds())) break;
+        if (await linux.acomodarEnHyprland(v.getTitle(), deseado)) break;
         await new Promise(r => setTimeout(r, 150));
       }
     } catch (e) { console.warn('Hyprland:', e.message); }
     ocupado = false;
     if (pendiente) { pendiente = false; sincronizar(); }
   };
-  for (const metodo of ['setBounds', 'setPosition', 'setSize']) {
-    const original = v[metodo].bind(v);
-    v[metodo] = (...a) => { original(...a); sincronizar(); };
-  }
+  const redondo = (n, antes) => (Number.isFinite(n) ? Math.round(n) : antes);
+  const originales = { setBounds: v.setBounds.bind(v), setPosition: v.setPosition.bind(v), setSize: v.setSize.bind(v) };
+  v.setBounds = (b, ...resto) => {
+    deseado = { x: redondo(b.x, deseado.x), y: redondo(b.y, deseado.y), width: redondo(b.width, deseado.width), height: redondo(b.height, deseado.height) };
+    originales.setBounds(b, ...resto); sincronizar();
+  };
+  v.setPosition = (x, y, ...resto) => { deseado = { ...deseado, x: redondo(x, deseado.x), y: redondo(y, deseado.y) }; originales.setPosition(x, y, ...resto); sincronizar(); };
+  v.setSize = (w, h, ...resto) => { deseado = { ...deseado, width: redondo(w, deseado.width), height: redondo(h, deseado.height) }; originales.setSize(w, h, ...resto); sincronizar(); };
+  v.getBounds = () => ({ ...deseado });
+  v.getPosition = () => [deseado.x, deseado.y];
+  v.getSize = () => [deseado.width, deseado.height];
   v.on('show', sincronizar);
   const titulo = v.getTitle();
   v.on('closed', () => linux.olvidarEnHyprland(titulo));
@@ -247,6 +259,7 @@ function crearVentana(id) {
   const { anchoPersonaje, alto } = medidas(id);
   const area = screen.getPrimaryDisplay().workArea;
   let { x, y } = config().posiciones[id] || {};
+  if (process.platform === 'linux' && x === 0 && y === 0) x = y = undefined; // (ver seguirEnHyprland)
   if (x === undefined) {
     // Cada personaje nuevo aparece un poco más a la izquierda que el anterior.
     x = area.x + area.width - anchoPersonaje - 10 - ventanas.size * (anchoPersonaje + 20);
