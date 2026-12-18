@@ -206,6 +206,7 @@ const esHyprland = !!process.env.HYPRLAND_INSTANCE_SIGNATURE;
 function socketHyprland() {
   const firma = process.env.HYPRLAND_INSTANCE_SIGNATURE;
   const candidatos = [
+    process.env.ASISTENTE_HYPR_SOCKET, // (pruebas)
     process.env.XDG_RUNTIME_DIR && path.join(process.env.XDG_RUNTIME_DIR, 'hypr', firma, '.socket.sock'),
     path.join('/tmp/hypr', firma, '.socket.sock'),
   ].filter(Boolean);
@@ -213,20 +214,64 @@ function socketHyprland() {
 }
 
 let rutaSocket;
-function cursorHyprland() {
-  if (!esHyprland) return Promise.resolve(null);
+// Manda una orden al socket de Hyprland (lo mismo que `hyprctl <orden>`) y
+// devuelve la respuesta en texto ('' si no se pudo).
+function hyprctl(orden) {
+  if (!esHyprland) return Promise.resolve('');
   if (rutaSocket === undefined) rutaSocket = socketHyprland();
-  if (!rutaSocket) return Promise.resolve(null);
+  if (!rutaSocket) return Promise.resolve('');
   return new Promise((resolve) => {
     let texto = '';
     const s = net.createConnection(rutaSocket);
-    const fin = (v) => { s.destroy(); resolve(v); };
-    s.setTimeout(500, () => fin(null));
-    s.on('connect', () => s.write('j/cursorpos'));
+    const fin = () => { s.destroy(); resolve(texto); };
+    s.setTimeout(800, fin);
+    s.on('connect', () => s.write(orden));
     s.on('data', (d) => { texto += d; });
-    s.on('end', () => { try { const { x, y } = JSON.parse(texto); fin(Number.isFinite(x) && Number.isFinite(y) ? { x, y } : null); } catch { fin(null); } });
-    s.on('error', () => fin(null));
+    s.on('end', fin);
+    s.on('error', fin);
   });
 }
 
-module.exports = { medir, tecla, listarApps, abrirApp, inicioAutomatico, temperaturas, esHyprland, cursorHyprland };
+async function cursorHyprland() {
+  try { const { x, y } = JSON.parse(await hyprctl('j/cursorpos')); return Number.isFinite(x) && Number.isFinite(y) ? { x, y } : null; }
+  catch { return null; }
+}
+
+// Ventanas de personaje que Hyprland conoce: { título: cliente }.
+async function clientesPropios() {
+  try {
+    const r = {};
+    for (const c of JSON.parse(await hyprctl('j/clients'))) if (c.title?.startsWith('asistente-personaje')) r[c.title] = c;
+    return r;
+  } catch { return {}; }
+}
+
+// Pone a un personaje como debe estar, sin depender de las reglas de
+// hyprland.conf: flotando, fijo en todos los escritorios, sin borde, sombra,
+// desenfoque ni atenuado, y en la posición y el tamaño exactos que pide la app.
+// (Los nombres de las propiedades cambiaron entre versiones de Hyprland: se
+// mandan las variantes conocidas; las que no existen se ignoran.)
+const PROPIEDADES = [
+  'noborder 1', 'forcenoborder 1', 'bordersize 0', 'rounding 0',
+  'noblur 1', 'forcenoblur 1', 'noshadow 1', 'forcenoshadow 1',
+  'nodim 1', 'forcenodim 1', 'noanim 1', 'forcenoanims 1',
+];
+const preparadas = new Set(); // direcciones a las que ya se les quitó el borde
+async function acomodarEnHyprland(titulo, b) {
+  if (!esHyprland) return false;
+  const c = (await clientesPropios())[titulo];
+  if (!c) return false;
+  const dir = `address:${c.address}`;
+  const ordenes = [];
+  if (!c.floating) ordenes.push(`dispatch setfloating ${dir}`);
+  if (!c.pinned) ordenes.push(`dispatch pin ${dir}`);
+  if (!preparadas.has(c.address)) { preparadas.add(c.address); for (const p of PROPIEDADES) ordenes.push(`setprop ${dir} ${p}`); }
+  const x = Math.round(b.x), y = Math.round(b.y), w = Math.round(b.width), h = Math.round(b.height);
+  if (!c.size || c.size[0] !== w || c.size[1] !== h) ordenes.push(`dispatch resizewindowpixel exact ${w} ${h},${dir}`);
+  if (!c.at || c.at[0] !== x || c.at[1] !== y) ordenes.push(`dispatch movewindowpixel exact ${x} ${y},${dir}`);
+  // Una por una: si alguna no existe en esta versión, las demás igual se aplican.
+  for (const o of ordenes) await hyprctl(o);
+  return true;
+}
+
+module.exports = { medir, tecla, listarApps, abrirApp, inicioAutomatico, temperaturas, esHyprland, cursorHyprland, acomodarEnHyprland, hyprctl };

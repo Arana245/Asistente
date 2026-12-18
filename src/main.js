@@ -202,6 +202,34 @@ function idDe(evento) {
   return null;
 }
 
+// Hyprland: cada vez que la app mueve o cambia el tamaño de un personaje,
+// se le pide lo mismo a Hyprland por su socket (y que lo deje flotando, fijo
+// y sin borde). No depende de que el usuario agregue las reglas a su
+// hyprland.conf ni de que Hyprland respete lo que pide una ventana de XWayland.
+function seguirEnHyprland(v) {
+  const linux = require('./linux');
+  let ocupado = false, pendiente = false;
+  const sincronizar = async () => {
+    if (v.isDestroyed()) return;
+    if (ocupado) { pendiente = true; return; }
+    ocupado = true;
+    try {
+      // Al aparecer, Hyprland tarda un poco en conocer la ventana: se reintenta.
+      for (let i = 0; i < 10 && !v.isDestroyed(); i++) {
+        if (await linux.acomodarEnHyprland(v.getTitle(), v.getBounds())) break;
+        await new Promise(r => setTimeout(r, 150));
+      }
+    } catch (e) { console.warn('Hyprland:', e.message); }
+    ocupado = false;
+    if (pendiente) { pendiente = false; sincronizar(); }
+  };
+  for (const metodo of ['setBounds', 'setPosition', 'setSize']) {
+    const original = v[metodo].bind(v);
+    v[metodo] = (...a) => { original(...a); sincronizar(); };
+  }
+  v.on('show', sincronizar);
+}
+
 // Personajes que el usuario movió justo al aparecer (ver crearVentana).
 const movidosPorUsuario = new Set();
 
@@ -233,8 +261,9 @@ function crearVentana(id) {
   // Título fijo: en Linux las reglas del gestor de ventanas (Hyprland, i3…)
   // reconocen a los personajes por él para dejarlos flotando y sin bordes.
   if (process.platform === 'linux') {
-    v.setTitle('asistente-personaje');
+    v.setTitle('asistente-personaje ' + v.id); // único: así se encuentra en Hyprland
     v.on('page-title-updated', (e) => e.preventDefault());
+    if (require('./linux').esHyprland) seguirEnHyprland(v);
   }
   // Los que llegan por un cambio al azar entran sin el saludo de bienvenida.
   let posPedida = null; // dónde debe aparecer (ver "Linux" en ready-to-show)
