@@ -33,19 +33,21 @@ test('acomoda al personaje en Hyprland: flotar, fijar, sin borde y posición exa
     assert.deepEqual(await linux.cursorHyprland(), { x: 10, y: 20 });
 
     assert.equal(await linux.acomodarEnHyprland('asistente-personaje 3', { x: 100, y: 200, width: 320, height: 540 }), true);
-    const ordenes = recibidas.filter(o => o !== 'j/clients' && o !== 'j/cursorpos');
-    assert.ok(ordenes.includes('dispatch setfloating address:0xabc'));
-    assert.ok(ordenes.includes('dispatch pin address:0xabc'));
-    assert.ok(ordenes.includes('setprop address:0xabc noborder 1'));
-    assert.ok(ordenes.includes('setprop address:0xabc noblur 1'));
-    assert.ok(ordenes.includes('dispatch resizewindowpixel exact 320 540,address:0xabc'));
-    assert.ok(ordenes.includes('dispatch movewindowpixel exact 100 200,address:0xabc'));
+    const sinCursor = recibidas.filter(o => o !== 'j/cursorpos');
+    assert.equal(sinCursor.filter(o => o === 'j/clients').length, 1, 'una sola consulta de ventanas');
+    assert.ok(sinCursor.includes('setprop address:0xabc noborder 1'));
+    assert.ok(sinCursor.includes('setprop address:0xabc noblur 1'));
+    // Flotar, fijar, tamaño y posición: todo en un solo envío.
+    assert.ok(sinCursor.includes('[[BATCH]]dispatch setfloating address:0xabc;dispatch pin address:0xabc;dispatch resizewindowpixel exact 320 540,address:0xabc;dispatch movewindowpixel exact 100 200,address:0xabc'));
 
-    // Ya flotando, fijo y en su lugar: no manda nada más (ni repite propiedades).
+    // Igual que antes: no manda nada (ni vuelve a pedir la lista de ventanas).
     recibidas.length = 0;
-    cliente = { ...cliente, floating: true, pinned: true, at: [100, 200], size: [320, 540] };
     await linux.acomodarEnHyprland('asistente-personaje 3', { x: 100, y: 200, width: 320, height: 540 });
-    assert.deepEqual(recibidas, ['j/clients']);
+    assert.deepEqual(recibidas, []);
+
+    // Solo se movió: una orden, sin consultar la lista ni repetir propiedades.
+    await linux.acomodarEnHyprland('asistente-personaje 3', { x: 150, y: 200, width: 320, height: 540 });
+    assert.deepEqual(recibidas, ['dispatch movewindowpixel exact 150 200,address:0xabc']);
 
     // Una ventana que Hyprland todavía no conoce: avisa para reintentar.
     assert.equal(await linux.acomodarEnHyprland('asistente-personaje 99', { x: 0, y: 0, width: 1, height: 1 }), false);

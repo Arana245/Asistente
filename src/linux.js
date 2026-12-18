@@ -67,17 +67,31 @@ function usoGpuAmd() {
   return max;
 }
 
+// NVIDIA: en vez de arrancar nvidia-smi en cada medida (cada 2 s, costoso),
+// se deja uno abierto que informa solo cada 2 s (-lms) mientras el panel lo
+// pida, y se cierra a los 10 s sin uso.
 let hayNvidiaSmi = null;
+let procesoNv = null, ultimaNv = null, usoNv = 0;
 function nvidia() {
-  if (hayNvidiaSmi === false) return Promise.resolve(null);
-  return new Promise((resolve) => {
-    execFile('nvidia-smi', ['--query-gpu=utilization.gpu,temperature.gpu', '--format=csv,noheader,nounits'], { timeout: 1500 }, (err, out) => {
-      if (err) { if (err.code === 'ENOENT') hayNvidiaSmi = false; resolve(null); return; }
-      hayNvidiaSmi = true;
-      const [uso, temp] = String(out).split('\n')[0].split(',').map(x => Number(x.trim()));
-      resolve({ uso, temp });
+  usoNv = Date.now();
+  if (hayNvidiaSmi === false) return null;
+  if (!procesoNv) {
+    const p = spawn('nvidia-smi', ['--query-gpu=utilization.gpu,temperature.gpu', '--format=csv,noheader,nounits', '-lms', '2000'], { stdio: ['ignore', 'pipe', 'ignore'] });
+    procesoNv = p;
+    p.on('error', (e) => { if (e.code === 'ENOENT') hayNvidiaSmi = false; procesoNv = null; });
+    p.on('exit', () => { if (procesoNv === p) procesoNv = null; });
+    p.stdout.setEncoding('utf8');
+    p.stdout.on('data', (d) => {
+      const l = d.trim().split('\n').pop();
+      const [uso, temp] = l.split(',').map(x => Number(x.trim()));
+      if (Number.isFinite(uso)) { hayNvidiaSmi = true; ultimaNv = { uso, temp }; }
     });
-  });
+    const vigia = setInterval(() => {
+      if (Date.now() - usoNv > 10000) { clearInterval(vigia); try { p.kill(); } catch { /* ya cerrado */ } if (procesoNv === p) procesoNv = null; ultimaNv = null; }
+    }, 5000);
+    vigia.unref?.();
+  }
+  return ultimaNv;
 }
 
 // Temperaturas de los sensores del kernel. Se toma el primer sensor de cada
@@ -88,9 +102,12 @@ const NOMBRES_SENSOR = [
   [/^nvme$/, 'Disco'],
   [/^(acpitz|pch_.*)$/, 'Placa'],
 ];
-function temperaturas() {
+// Qué archivo leer de cada sensor se busca una vez por minuto; en cada
+// medida solo se lee ese archivo.
+let sensores = null, horaSensores = 0;
+function buscarSensores() {
   const vistas = {};
-  const salida = [];
+  const r = [];
   for (const h of listar('/sys/class/hwmon')) {
     const base = `/sys/class/hwmon/${h}`;
     const chip = leer(`${base}/name`).trim();
@@ -102,10 +119,17 @@ function temperaturas() {
       const m = /^temp(\d+)_label$/.exec(f);
       if (m && /^(Tctl|Tdie|Package id 0|edge|Composite)$/i.test(leer(`${base}/${f}`).trim())) { entrada = `temp${m[1]}_input`; break; }
     }
-    const v = Number(leer(`${base}/${entrada}`).trim()) / 1000;
-    if (!Number.isFinite(v) || v <= 0 || v >= 130) continue;
     vistas[nombre] = (vistas[nombre] || 0) + 1;
-    salida.push({ nombre: vistas[nombre] > 1 ? `${nombre} ${vistas[nombre]}` : nombre, valor: Math.round(v) });
+    r.push({ nombre: vistas[nombre] > 1 ? `${nombre} ${vistas[nombre]}` : nombre, ruta: `${base}/${entrada}` });
+  }
+  return r;
+}
+function temperaturas() {
+  if (!sensores || Date.now() - horaSensores > 60000) { sensores = buscarSensores(); horaSensores = Date.now(); }
+  const salida = [];
+  for (const s of sensores) {
+    const v = Number(leer(s.ruta).trim()) / 1000;
+    if (Number.isFinite(v) && v > 0 && v < 130) salida.push({ nombre: s.nombre, valor: Math.round(v) });
   }
   return salida;
 }
@@ -128,7 +152,7 @@ async function medir() {
   previo = { hora: ahora, cpu, discos, red };
   const amd = usoGpuAmd();
   if (amd !== null) m.gpu = amd;
-  const nv = await nvidia();
+  const nv = nvidia();
   if (nv) {
     if (Number.isFinite(nv.uso)) m.gpu = Math.max(m.gpu, nv.uso);
     if (Number.isFinite(nv.temp) && !m.temps.some(t => t.nombre.startsWith('GPU'))) m.temps.push({ nombre: 'GPU', valor: nv.temp });
@@ -256,22 +280,49 @@ const PROPIEDADES = [
   'noblur 1', 'forcenoblur 1', 'noshadow 1', 'forcenoshadow 1',
   'nodim 1', 'forcenodim 1', 'noanim 1', 'forcenoanims 1',
 ];
-const preparadas = new Set(); // direcciones a las que ya se les quitó el borde
+// Lo que ya se sabe de cada ventana, para no pedirle a Hyprland la lista de
+// todas las ventanas (j/clients) en cada movimiento: al arrastrar a un
+// personaje eran decenas de consultas por segundo.
+// título -> { address, floating, pinned, geo: 'x y w h', hora }
+const conocidas = new Map();
+const REVISAR_CADA = 15000; // cada tanto se vuelve a preguntar (por si el usuario la cambió)
+
 async function acomodarEnHyprland(titulo, b) {
   if (!esHyprland) return false;
-  const c = (await clientesPropios())[titulo];
-  if (!c) return false;
-  const dir = `address:${c.address}`;
+  let info = conocidas.get(titulo);
+  if (!info || Date.now() - info.hora > REVISAR_CADA) {
+    const c = (await clientesPropios())[titulo];
+    if (!c) return false;
+    const nueva = !info || info.address !== c.address;
+    info = {
+      address: c.address, floating: !!c.floating, pinned: !!c.pinned,
+      geo: c.at && c.size ? `${c.at[0]} ${c.at[1]} ${c.size[0]} ${c.size[1]}` : '',
+      hora: Date.now(), preparada: nueva ? false : info.preparada,
+    };
+    conocidas.set(titulo, info);
+  }
+  const dir = `address:${info.address}`;
+  if (!info.preparada) {
+    // Una sola vez por ventana y una por una: si una propiedad no existe en
+    // esta versión de Hyprland, las demás igual se aplican.
+    info.preparada = true;
+    for (const p of PROPIEDADES) await hyprctl(`setprop ${dir} ${p}`);
+  }
   const ordenes = [];
-  if (!c.floating) ordenes.push(`dispatch setfloating ${dir}`);
-  if (!c.pinned) ordenes.push(`dispatch pin ${dir}`);
-  if (!preparadas.has(c.address)) { preparadas.add(c.address); for (const p of PROPIEDADES) ordenes.push(`setprop ${dir} ${p}`); }
+  if (!info.floating) { ordenes.push(`dispatch setfloating ${dir}`); info.floating = true; }
+  if (!info.pinned) { ordenes.push(`dispatch pin ${dir}`); info.pinned = true; }
   const x = Math.round(b.x), y = Math.round(b.y), w = Math.round(b.width), h = Math.round(b.height);
-  if (!c.size || c.size[0] !== w || c.size[1] !== h) ordenes.push(`dispatch resizewindowpixel exact ${w} ${h},${dir}`);
-  if (!c.at || c.at[0] !== x || c.at[1] !== y) ordenes.push(`dispatch movewindowpixel exact ${x} ${y},${dir}`);
-  // Una por una: si alguna no existe en esta versión, las demás igual se aplican.
-  for (const o of ordenes) await hyprctl(o);
+  const geo = `${x} ${y} ${w} ${h}`;
+  if (geo !== info.geo) {
+    if (info.geo.split(' ').slice(2).join(' ') !== `${w} ${h}`) ordenes.push(`dispatch resizewindowpixel exact ${w} ${h},${dir}`);
+    ordenes.push(`dispatch movewindowpixel exact ${x} ${y},${dir}`);
+    info.geo = geo;
+  }
+  // Todo junto en una sola conexión (lo mismo que `hyprctl --batch`).
+  if (ordenes.length) await hyprctl(ordenes.length === 1 ? ordenes[0] : '[[BATCH]]' + ordenes.join(';'));
   return true;
 }
 
-module.exports = { medir, tecla, listarApps, abrirApp, inicioAutomatico, temperaturas, esHyprland, cursorHyprland, acomodarEnHyprland, hyprctl };
+function olvidarEnHyprland(titulo) { conocidas.delete(titulo); }
+
+module.exports = { medir, tecla, listarApps, abrirApp, inicioAutomatico, temperaturas, esHyprland, cursorHyprland, acomodarEnHyprland, olvidarEnHyprland, hyprctl };

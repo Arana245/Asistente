@@ -228,6 +228,8 @@ function seguirEnHyprland(v) {
     v[metodo] = (...a) => { original(...a); sincronizar(); };
   }
   v.on('show', sincronizar);
+  const titulo = v.getTitle();
+  v.on('closed', () => linux.olvidarEnHyprland(titulo));
 }
 
 // Clics que atraviesan lo transparente del personaje: la ventana ignora el
@@ -1139,8 +1141,9 @@ async function decirDialogo(a, b, lineas) {
 }
 
 // ---------- Cursor ----------
-// Cada 80 ms (así el personaje recibe el clic en cuanto le pasas el ratón);
-// solo se envía a las ventanas cerca del cursor.
+// Cada 80 ms con el ratón cerca (así el personaje recibe el clic en cuanto
+// le pasas el ratón), cada 250 ms si está lejos; solo se avisa a las ventanas
+// cerca del cursor y solo si algo se movió.
 // También se manda la posición dentro de la ventana: así el personaje deja
 // de ser "transparente al ratón" cuando arrastras un archivo encima (en un
 // arrastre de Windows la página no recibe movimientos del ratón).
@@ -1150,30 +1153,42 @@ function seguirCursor() {
   const lejos = new Set();
   // En Hyprland la posición del ratón se pide a Hyprland (ver linux.js).
   const linux = process.platform === 'linux' ? require('./linux') : null;
-  let cursorHypr = null, pidiendo = false;
-  setInterval(() => {
-    if (!ventanas.size) return;
-    if (linux?.esHyprland && !pidiendo) {
-      pidiendo = true;
-      linux.cursorHyprland().then(c => { cursorHypr = c; }).finally(() => { pidiendo = false; });
-    }
-    const ahorro = config().ahorro;
-    const c = cursorHypr || screen.getCursorScreenPoint();
-    // (el ancho de cada personaje puede variar: se calcula dentro del ciclo)
-    for (const [id, v] of ventanas) {
-      if (!v.isVisible()) continue;
-      const b = v.getBounds();
-      const dentro = c.x >= b.x && c.x < b.x + b.width && c.y >= b.y && c.y < b.y + b.height;
-      const local = dentro ? { lx: c.x - b.x, ly: c.y - b.y } : {};
-      if (ahorro) { if (dentro) v.webContents.send('cursor', { dx: 9999, dy: 9999, ...local }); continue; }
-      const { anchoPersonaje } = medidas(id);
-      const dx = Math.round(c.x - (b.x + b.width - anchoPersonaje / 2));
-      const dy = Math.round(c.y - (b.y + b.height * 0.25));
-      const cerca = Math.abs(dx) < 500 && Math.abs(dy) < 500;
-      if (cerca) { lejos.delete(id); v.webContents.send('cursor', { dx, dy, ...local }); }
-      else if (!lejos.has(id)) { lejos.add(id); v.webContents.send('cursor', { dx: 9999, dy: 9999 }); }
-    }
-  }, 80);
+  let firmaAnterior = '';
+  let algunoCerca = false;
+  const tic = async () => {
+    // Cada 80 ms con el ratón cerca de algún personaje (para que reciba el
+    // clic al instante); cada 250 ms si está lejos; cada segundo sin personajes.
+    let siguiente = 1000;
+    try {
+      if (ventanas.size) {
+        const c = (linux?.esHyprland && await linux.cursorHyprland()) || screen.getCursorScreenPoint();
+        const visibles = [...ventanas].filter(([, v]) => !v.isDestroyed() && v.isVisible());
+        // Si no se movió ni el ratón ni ningún personaje, no hay nada que avisar.
+        const firma = `${c.x},${c.y}|${config().ahorro ? 1 : 0}|` + visibles.map(([id, v]) => { const b = v.getBounds(); return `${id}:${b.x},${b.y},${b.width},${b.height}`; }).join(';');
+        if (firma !== firmaAnterior) {
+          firmaAnterior = firma;
+          algunoCerca = false;
+          const ahorro = config().ahorro;
+          for (const [id, v] of visibles) {
+            const b = v.getBounds();
+            const dentro = c.x >= b.x && c.x < b.x + b.width && c.y >= b.y && c.y < b.y + b.height;
+            const local = dentro ? { lx: c.x - b.x, ly: c.y - b.y } : {};
+            if (dentro) algunoCerca = true;
+            if (ahorro) { if (dentro) v.webContents.send('cursor', { dx: 9999, dy: 9999, ...local }); continue; }
+            const { anchoPersonaje } = medidas(id);
+            const dx = Math.round(c.x - (b.x + b.width - anchoPersonaje / 2));
+            const dy = Math.round(c.y - (b.y + b.height * 0.25));
+            const cerca = Math.abs(dx) < 500 && Math.abs(dy) < 500;
+            if (cerca) { algunoCerca = true; lejos.delete(id); v.webContents.send('cursor', { dx, dy, ...local }); }
+            else if (!lejos.has(id)) { lejos.add(id); v.webContents.send('cursor', { dx: 9999, dy: 9999 }); }
+          }
+        }
+        siguiente = algunoCerca ? 80 : 250;
+      }
+    } catch (e) { console.warn('Cursor:', e.message); }
+    setTimeout(tic, siguiente);
+  };
+  tic();
 }
 
 // ---------- Subirse a las ventanas ----------
