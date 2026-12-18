@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
-# Actualiza el Asistente a la última versión publicada en GitHub
+# Actualiza (o instala) el Asistente con la última versión publicada en GitHub
 # (github.com/Arana245/Asistente/releases). Esa versión no trae personajes:
 # los tuyos y tus ajustes están en ~/.config/asistente-escritorio y no se tocan.
+#
+# Sin tenerlo instalado (o con una versión que aún no trae este comando):
+#   bash <(curl -fsSL https://raw.githubusercontent.com/Arana245/Asistente/main/linux/asistente-actualizar)
 #
 # Uso: asistente-actualizar            busca e instala la versión nueva
 #      asistente-actualizar --revisar  solo dice si hay una versión nueva
@@ -10,10 +13,11 @@ set -euo pipefail
 
 REPO="Arana245/Asistente"
 PAQUETE="asistente-escritorio"
-PLANTILLA="/opt/asistente/resources/linux/PKGBUILD.in"
 
 rojo() { printf '\033[31m%s\033[0m\n' "$*" >&2; }
 verde() { printf '\033[32m%s\033[0m\n' "$*"; }
+# Pregunta sí/no (Enter = sí). Sin terminal, responde que sí.
+preguntar() { local r; [ -t 0 ] || return 0; read -rp "$1 [S/n] " r; [[ ! "$r" =~ ^[nN] ]]; }
 fallar() { rojo "$*"; [ -t 0 ] && read -rp "Pulsa Enter para cerrar…" _ || true; exit 1; }
 
 revisar=0; forzar=0
@@ -21,7 +25,7 @@ for a in "$@"; do
   case "$a" in
     --revisar) revisar=1 ;;
     --forzar) forzar=1 ;;
-    -h|--help) sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) fallar "Opción desconocida: $a (usa --help)" ;;
   esac
 done
@@ -51,8 +55,11 @@ if [ -n "$instalada" ] && [ "$forzar" -eq 0 ] && [ "$(vercmp "$nueva" "$instalad
 fi
 if [ "$revisar" -eq 1 ]; then verde "Hay una versión nueva: $nueva. Instálala con: asistente-actualizar"; exit 0; fi
 
-command -v makepkg >/dev/null || fallar "Falta makepkg: sudo pacman -S --needed base-devel"
-[ -f "$PLANTILLA" ] || fallar "No encuentro $PLANTILLA (¿está instalado el Asistente?)."
+if ! command -v makepkg >/dev/null || ! command -v bsdtar >/dev/null; then
+  echo "Para instalar hace falta base-devel (makepkg)."
+  preguntar "¿Lo instalo ahora con pacman?" || fallar "Instálalo con: sudo pacman -S --needed base-devel"
+  sudo pacman -S --needed base-devel libarchive || fallar "No se pudo instalar base-devel."
+fi
 
 dir=$(mktemp -d -t asistente-actualizar.XXXXXX)
 trap 'rm -rf "$dir"' EXIT
@@ -67,15 +74,22 @@ sha=$(awk '{print $1}' "$tar.sha256")
 [[ "$sha" =~ ^[0-9a-f]{64}$ ]] || fallar "La firma descargada no es válida."
 echo "$sha  $tar" | sha256sum -c --quiet || fallar "El archivo descargado no coincide con su firma: no se instala."
 
-sed -e "s|@VERSION@|$nueva|g" -e "s|@PKGREL@|1|g" -e "s|@TAR@|$tar|g" -e "s|@SHA256@|$sha|g" "$PLANTILLA" > PKGBUILD
+# La receta del paquete (PKGBUILD) viene dentro de la versión descargada.
+tar -xzf "$tar" --strip-components=3 "asistente-$nueva-linux/resources/linux/PKGBUILD.in" \
+  || fallar "La versión descargada no trae su PKGBUILD."
+sed -e "s|@VERSION@|$nueva|g" -e "s|@PKGREL@|1|g" -e "s|@TAR@|$tar|g" -e "s|@SHA256@|$sha|g" PKGBUILD.in > PKGBUILD
 
 # Si el Asistente está abierto, se cierra para reemplazarlo y se vuelve a abrir.
 abierto=0
 if pgrep -x asistente >/dev/null; then
   abierto=1
   echo "Cerrando el Asistente…"
-  /opt/asistente/asistente --salir >/dev/null 2>&1 || true
+  # Las versiones con este comando se cierran solas (guardando); las
+  # anteriores no entienden --salir y se cierran con pkill.
+  if [ -d /opt/asistente/resources/linux ]; then /opt/asistente/asistente --salir >/dev/null 2>&1 || true
+  else pkill -x asistente || true; fi
   for _ in $(seq 20); do pgrep -x asistente >/dev/null || break; sleep 0.5; done
+  if pgrep -x asistente >/dev/null; then pkill -x asistente || true; sleep 1; fi
 fi
 
 echo "Instalando (te pedirá tu contraseña)…"
@@ -85,5 +99,18 @@ if ! makepkg -si; then
 fi
 
 verde "Listo: Asistente $nueva instalado. Tus personajes y ajustes se conservaron."
-if [ "$abierto" -eq 1 ]; then (setsid asistente >/dev/null 2>&1 &); echo "Volví a abrir el Asistente."; fi
+
+# Hyprland: incluir las reglas del Asistente (flotar, sin bordes, atajos).
+conf="${XDG_CONFIG_HOME:-$HOME/.config}/hypr/hyprland.conf"
+reglas="/usr/share/asistente/hyprland.conf"
+if [ -f "$conf" ] && [ -f "$reglas" ] && ! grep -qF "$reglas" "$conf"; then
+  if preguntar "¿Agrego las reglas del Asistente a tu hyprland.conf?"; then
+    printf '\n# Asistente de escritorio\nsource = %s\n' "$reglas" >> "$conf"
+    verde "Agregué 'source = $reglas' a $conf (Hyprland lo recarga solo)."
+  else
+    echo "Si las quieres después, agrega a $conf:  source = $reglas"
+  fi
+fi
+(setsid asistente >/dev/null 2>&1 &)
+echo "Abrí el Asistente."
 [ -t 0 ] && read -rp "Pulsa Enter para cerrar…" _ || true
