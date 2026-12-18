@@ -74,11 +74,13 @@ textarea { resize: vertical; }
 
 .rejilla { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 12px; margin: 16px 0; }
 .ficha {
+  content-visibility: auto; contain-intrinsic-size: auto 200px;
   position: relative; background: var(--panel); border: 2px solid var(--borde); border-radius: 12px;
   padding: 10px 8px 8px; cursor: pointer; text-align: center; transition: border-color .15s, transform .15s;
 }
 .ficha:hover { transform: translateY(-2px); }
 .ficha.seleccionada { border-color: var(--rosa); }
+.ficha .vista-ficha { height: 130px; margin: 0 0 6px; }
 .ficha img, .ficha video { height: 130px; max-width: 100%; object-fit: contain; display: block; margin: 0 auto 6px; }
 .ficha .nombre { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ficha .activo {
@@ -243,3 +245,4 @@ input.corto { width: 70px; flex: none; }
 button.eliminar-lleno { background: #d04a4a; border-color: #d04a4a; color: #fff; font-weight: 600; }
 button.eliminar-lleno:disabled { opacity: .45; cursor: default; }
 .modo-seleccion #editor { display: none !important; } /* al seleccionar, solo la lista */
+.ficha .vista-ficha > img, .ficha .vista-ficha > video { margin: 0 auto; }

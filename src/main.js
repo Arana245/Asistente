@@ -12,7 +12,7 @@ const fs = require('fs');
 // La carpeta de datos se fija a mano: así el programa instalado ("Asistente")
 // usa la misma que la versión de desarrollo y no se pierden personajes,
 // memoria ni notas. Debe ir antes de cargar ./datos.
-app.setPath('userData', path.join(app.getPath('appData'), 'asistente-escritorio'));
+app.setPath('userData', process.env.ASISTENTE_PERFIL || path.join(app.getPath('appData'), 'asistente-escritorio'));
 
 // Linux con Wayland: se usa XWayland (X11). En Wayland una ventana no puede
 // ponerse siempre encima, dejar pasar los clics ni elegir su posición, y los
@@ -335,12 +335,14 @@ function aplicarTamano() {
   }
 }
 
-function estadoPublico(id) {
+function estadoPublico(id, conLista = false) {
   const c = config();
   return {
     nombreAsistente: c.nombreAsistente, nombreUsuario: c.nombreUsuario,
     personaje: datos.personajePublico(personajeDeVentana(id)),
-    personajes: c.personajes.map(datos.personajePublico),
+    // La lista completa solo va a Ajustes; los personajes solo usan el total.
+    ...(conLista ? { personajes: c.personajes.map(datos.personajePublico) } : {}),
+    totalPersonajes: c.personajes.length,
     enPantalla: c.enPantalla.map(pid), // ids de personaje (pueden repetirse)
     permitirRepetidos: !!c.permitirRepetidos,
     expresionesDisponibles: datos.EXPRESIONES,
@@ -372,7 +374,7 @@ function estadoPublico(id) {
 function estadoAjustes() {
   const c = config();
   return {
-    ...estadoPublico(null), memoria: c.memoria, notas: c.notas, recordatorios: c.recordatorios,
+    ...estadoPublico(null, true), memoria: c.memoria, notas: c.notas, recordatorios: c.recordatorios,
     correo: correo.estadoPublico(), calendario: calendario.estadoPublico(), historialAvisos: centroAvisos.listar(),
     clima: { ciudad: c.clima.ciudad, alertas: c.clima.alertas, configurado: Number.isFinite(c.clima.lat) },
     resumenManana: c.resumenManana, estadisticas: estadisticas.ultimosDias(7),
@@ -1961,6 +1963,34 @@ async function capturasDePrueba(dir) {
   const guardar = async (win, nombre) => fs.writeFileSync(path.join(dir, nombre), (await win.webContents.capturePage()).toPNG());
   const log = [];
   await esperar(3000);
+  if (process.env.ASISTENTE_PRUEBA_AJUSTES) {
+    // Rendimiento de Ajustes con muchos personajes (usar con ASISTENTE_PERFIL).
+    const anotar = (k, val) => log.push(k + ' = ' + (typeof val === 'string' ? val : JSON.stringify(val)));
+    const js = (code) => ventanaAjustes.webContents.executeJavaScript(code);
+    const medir = () => js(`({ fichas: document.querySelectorAll('.ficha').length, videos: document.querySelectorAll('video').length, imagenes: document.querySelectorAll('#lista-personajes img').length, heapMB: Math.round(performance.memory.usedJSHeapSize / 1048576) })`);
+    const t0 = Date.now();
+    abrirAjustes('personajes');
+    while (!ventanaAjustes || !(await js("document.querySelectorAll('.ficha').length").catch(() => 0))) await esperar(50);
+    anotar('personajes', config().personajes.length);
+    anotar('ms hasta ver la lista', Date.now() - t0);
+    await esperar(2000);
+    anotar('al abrir', await medir());
+    await guardar(ventanaAjustes, 'ajustes-arriba.png');
+    let t = Date.now(); await js("document.querySelectorAll('.ficha')[5].click()"); anotar('ms al seleccionar una ficha', Date.now() - t);
+    t = Date.now(); enviarEstado(); await esperar(0); anotar('ms enviarEstado (main)', Date.now() - t);
+    t = Date.now(); await js("new Promise(r => { const l = document.querySelector('#lista-personajes'); const f = l.querySelectorAll('.ficha'); f[Math.floor(f.length/2)].scrollIntoView(); requestAnimationFrame(() => requestAnimationFrame(r)); })"); anotar('ms al saltar a la mitad', Date.now() - t);
+    await esperar(1500);
+    anotar('en la mitad', await medir());
+    await js("document.querySelectorAll('.ficha')[document.querySelectorAll('.ficha').length-1].scrollIntoView()");
+    await esperar(1500);
+    anotar('al final', await medir());
+    await guardar(ventanaAjustes, 'ajustes-final.png');
+    const errores = registro.listar().filter(e => /WebMediaPlayer/.test(e.texto)).length;
+    anotar('avisos de demasiados videos', errores);
+    fs.writeFileSync(path.join(dir, 'registro.txt'), log.join('\n'));
+    app.quit();
+    return;
+  }
   if (process.env.ASISTENTE_PRUEBA_NAVEGAR) {
     // Siguiente / anterior y botones sobre el personaje (se restaura al final).
     const anotar = (k, val) => log.push(k + ' = ' + (typeof val === 'string' ? val : JSON.stringify(val)));

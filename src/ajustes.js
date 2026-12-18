@@ -107,54 +107,107 @@ api.alCambiarEstado(aplicar);
 
 // ---------- Personajes ----------
 
-function pintarPersonajes() {
-  const lista = $('#lista-personajes');
-  lista.innerHTML = '';
-  if (!estado.personajes.some(p => p.id === seleccionado)) seleccionado = estado.enPantalla[0] || estado.personajes[0]?.id;
-  for (const p of estado.personajes) {
-    const visible = estado.enPantalla.includes(p.id);
-    const ficha = document.createElement('div');
-    ficha.className = 'ficha' + (p.id === seleccionado ? ' seleccionada' : '');
-    ficha.innerHTML = `${p.video ? '<video muted loop playsinline preload="metadata"></video>' : '<img alt="">'}<div class="nombre"></div>${visible ? '<span class="activo">En pantalla</span>' : ''}`;
-    const vista = ficha.querySelector('img, video');
-    vista.src = p.url;
-    if (!visible) vista.classList.add('oculto-pantalla');
-    // Los videos solo se reproducen al pasar el ratón (no gastan si no los miras).
-    if (p.video) { ficha.addEventListener('mouseenter', () => vista.play().catch(() => {})); ficha.addEventListener('mouseleave', () => vista.pause()); }
-    ficha.querySelector('.nombre').textContent = p.nombre;
-    // Favorito (★) y si entra en el cambio al azar (🔀). No seleccionan la ficha.
-    const estrella = document.createElement('button');
-    estrella.type = 'button';
-    estrella.className = 'estrella' + (p.favorito ? ' activa' : '');
-    estrella.textContent = p.favorito ? '★' : '☆';
-    estrella.title = p.favorito ? 'Quitar de favoritos' : 'Marcar como favorito (sale más seguido)';
-    estrella.addEventListener('click', (ev) => { ev.stopPropagation(); api.editarPersonaje({ id: p.id, favorito: !p.favorito }); });
-    const azar = document.createElement('label');
-    azar.className = 'en-rotacion' + (p.enRotacion === false ? ' fuera' : '');
-    azar.title = 'Entra en el cambio de personaje al azar';
-    azar.innerHTML = '<input type="checkbox"> 🔀 Al azar';
-    const casilla = azar.querySelector('input');
-    casilla.checked = p.enRotacion !== false;
-    azar.addEventListener('click', (ev) => ev.stopPropagation());
-    casilla.addEventListener('change', () => api.editarPersonaje({ id: p.id, enRotacion: casilla.checked }));
-    ficha.append(estrella, azar);
+// Con miles de personajes, la lista se dibuja una sola vez y solo se vuelve a
+// armar si cambia algo de ella (no al seleccionar ni por otros cambios del
+// estado). Las imágenes y videos se cargan solo en las fichas que se ven; los
+// videos se quitan al salir de la vista (Chromium no admite cientos a la vez).
+let firmaLista = '';
+const fichas = new Map(); // id -> elemento de la ficha
+
+const observadorFichas = new IntersectionObserver((entradas) => {
+  for (const { target: ficha, isIntersecting } of entradas) {
+    const p = estado?.personajes.find(x => x.id === ficha.dataset.id);
+    if (!p) continue;
+    const vista = ficha.querySelector('.vista-ficha');
+    if (isIntersecting && !vista.firstChild) {
+      const media = document.createElement(p.video ? 'video' : 'img');
+      if (p.video) { media.muted = true; media.loop = true; media.playsInline = true; media.preload = 'metadata'; }
+      else { media.alt = ''; media.decoding = 'async'; }
+      media.src = p.url;
+      if (!estado.enPantalla.includes(p.id)) media.classList.add('oculto-pantalla');
+      vista.appendChild(media);
+    } else if (!isIntersecting && p.video && vista.firstChild) {
+      const v = vista.firstChild;
+      v.pause(); v.removeAttribute('src'); v.load(); // libera el reproductor
+      v.remove();
+    }
+  }
+}, { root: null, rootMargin: '600px 0px' });
+
+function crearFicha(p) {
+  const visible = estado.enPantalla.includes(p.id);
+  const ficha = document.createElement('div');
+  ficha.className = 'ficha';
+  ficha.dataset.id = p.id;
+  ficha.innerHTML = `<div class="vista-ficha"></div><div class="nombre"></div>${visible ? '<span class="activo">En pantalla</span>' : ''}`;
+  // Los videos solo se reproducen al pasar el ratón (no gastan si no los miras).
+  if (p.video) {
+    ficha.addEventListener('mouseenter', () => ficha.querySelector('video')?.play().catch(() => {}));
+    ficha.addEventListener('mouseleave', () => ficha.querySelector('video')?.pause());
+  }
+  ficha.querySelector('.nombre').textContent = p.nombre;
+  // Favorito (★) y si entra en el cambio al azar (🔀). No seleccionan la ficha.
+  const estrella = document.createElement('button');
+  estrella.type = 'button';
+  estrella.className = 'estrella' + (p.favorito ? ' activa' : '');
+  estrella.textContent = p.favorito ? '★' : '☆';
+  estrella.title = p.favorito ? 'Quitar de favoritos' : 'Marcar como favorito (sale más seguido)';
+  estrella.addEventListener('click', (ev) => { ev.stopPropagation(); api.editarPersonaje({ id: p.id, favorito: !p.favorito }); });
+  const azar = document.createElement('label');
+  azar.className = 'en-rotacion' + (p.enRotacion === false ? ' fuera' : '');
+  azar.title = 'Entra en el cambio de personaje al azar';
+  azar.innerHTML = '<input type="checkbox"> 🔀 Al azar';
+  const casilla = azar.querySelector('input');
+  casilla.checked = p.enRotacion !== false;
+  azar.addEventListener('click', (ev) => ev.stopPropagation());
+  casilla.addEventListener('change', () => api.editarPersonaje({ id: p.id, enRotacion: casilla.checked }));
+  ficha.append(estrella, azar);
+  ficha.addEventListener('click', () => {
     if (modoSeleccion) {
       // Modo "Seleccionar varios": tocar marca o desmarca, sin abrir el editor.
-      ficha.classList.add('seleccionable');
+      if (marcados.has(p.id)) marcados.delete(p.id); else marcados.add(p.id);
       ficha.classList.toggle('marcada', marcados.has(p.id));
-      ficha.addEventListener('click', () => {
-        if (marcados.has(p.id)) marcados.delete(p.id); else marcados.add(p.id);
-        ficha.classList.toggle('marcada', marcados.has(p.id));
-        actualizarBarraSeleccion();
-      });
+      actualizarBarraSeleccion();
     } else {
-      ficha.addEventListener('click', () => { seleccionado = p.id; pintarPersonajes(); });
+      seleccionado = p.id;
+      marcarSeleccion();
+      pintarEditor();
     }
-    lista.appendChild(ficha);
+  });
+  return ficha;
+}
+
+// Solo clases: quién está seleccionado y quién marcado (sin rearmar la lista).
+function marcarSeleccion() {
+  for (const [id, ficha] of fichas) {
+    ficha.classList.toggle('seleccionada', id === seleccionado && !modoSeleccion);
+    ficha.classList.toggle('seleccionable', modoSeleccion);
+    ficha.classList.toggle('marcada', modoSeleccion && marcados.has(id));
   }
-  if (!estado.personajes.length) lista.innerHTML = '<p class="ayuda">Aún no hay personajes. Agrega una imagen para empezar.</p>';
+}
+
+function pintarPersonajes() {
+  const lista = $('#lista-personajes');
+  if (!estado.personajes.some(p => p.id === seleccionado)) seleccionado = estado.enPantalla[0] || estado.personajes[0]?.id;
+  const firma = JSON.stringify([estado.enPantalla, estado.personajes.map(p => [p.id, p.nombre, p.url, p.favorito, p.enRotacion])]);
+  if (firma !== firmaLista) {
+    firmaLista = firma;
+    observadorFichas.disconnect();
+    for (const v of lista.querySelectorAll('video')) { v.pause(); v.removeAttribute('src'); v.load(); }
+    fichas.clear();
+    const trozo = document.createDocumentFragment();
+    for (const p of estado.personajes) {
+      const ficha = crearFicha(p);
+      fichas.set(p.id, ficha);
+      trozo.appendChild(ficha);
+    }
+    lista.replaceChildren(trozo);
+    for (const ficha of fichas.values()) observadorFichas.observe(ficha);
+    if (!estado.personajes.length) lista.innerHTML = '<p class="ayuda">Aún no hay personajes. Agrega una imagen para empezar.</p>';
+  }
   // Quita de la selección los que ya no existen.
-  for (const id of [...marcados]) if (!estado.personajes.some(p => p.id === id)) marcados.delete(id);
+  for (const id of [...marcados]) if (!fichas.has(id)) marcados.delete(id);
+  marcarSeleccion();
   actualizarBarraSeleccion();
   pintarEditor();
 }
@@ -172,7 +225,8 @@ function fijarModoSeleccion(activo) {
   $('#btn-agregar').hidden = activo;
   $('#btn-seleccionar').classList.toggle('primario', activo);
   $('#btn-seleccionar').textContent = activo ? '✓ Listo' : '☑ Seleccionar varios';
-  pintarPersonajes();
+  marcarSeleccion();
+  actualizarBarraSeleccion();
 }
 
 function actualizarBarraSeleccion() {
@@ -189,7 +243,8 @@ $('#sel-cancelar').addEventListener('click', () => fijarModoSeleccion(false));
 $('#sel-todos').addEventListener('click', () => {
   if (marcados.size === estado.personajes.length) marcados.clear();
   else estado.personajes.forEach(p => marcados.add(p.id));
-  pintarPersonajes();
+  marcarSeleccion();
+  actualizarBarraSeleccion();
 });
 $('#sel-eliminar').addEventListener('click', async () => {
   if (!marcados.size) return;

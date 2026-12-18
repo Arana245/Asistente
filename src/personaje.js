@@ -756,7 +756,7 @@ window.addEventListener('mousemove', (e) => {
 const navegar = $('#navegar');
 let temporizadorNavegar = null;
 function mostrarNavegacion() {
-  if (arrastre || modo === 'durmiendo' || (estado?.personajes?.length || 0) < 2) return;
+  if (arrastre || modo === 'durmiendo' || (estado?.totalPersonajes || 0) < 2) return;
   navegar.hidden = false;
   clearTimeout(temporizadorNavegar);
   temporizadorNavegar = setTimeout(() => { if (!navegar.matches(':hover')) navegar.hidden = true; else mostrarNavegacion(); }, 1800);
