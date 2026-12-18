@@ -230,6 +230,13 @@ function seguirEnHyprland(v) {
   v.on('show', sincronizar);
 }
 
+// Clics que atraviesan lo transparente del personaje: la ventana ignora el
+// ratón y, cuando seguirCursor() ve el cursor sobre la figura, deja de
+// ignorarlo. No se usa { forward: true }: en Windows instala un gancho global
+// del ratón que pasa por este proceso, y si este se ocupa (p. ej. al abrir
+// Ajustes con miles de personajes) el ratón se traba en toda la PC.
+const REENVIO_RATON = { forward: false };
+
 // Personajes que el usuario movió justo al aparecer (ver crearVentana).
 const movidosPorUsuario = new Set();
 
@@ -257,7 +264,7 @@ function crearVentana(id) {
     },
   });
   if (config().siempreEncima) v.setAlwaysOnTop(true, 'floating');
-  v.setIgnoreMouseEvents(true, { forward: true });
+  v.setIgnoreMouseEvents(true, REENVIO_RATON);
   // Título fijo: en Linux las reglas del gestor de ventanas (Hyprland, i3…)
   // reconocen a los personajes por él para dejarlos flotando y sin bordes.
   if (process.platform === 'linux') {
@@ -770,7 +777,7 @@ function reutilizarVentana(idViejo, idNuevo, pos) {
   const { anchoPersonaje, alto } = medidas(idNuevo);
   const b = v.getBounds();
   v.setBounds({ x: pos ? pos.x : b.x, y: pos ? pos.y : b.y + b.height - alto, width: anchoPersonaje, height: alto });
-  v.setIgnoreMouseEvents(true, { forward: true });
+  v.setIgnoreMouseEvents(true, REENVIO_RATON);
   const porRotacion = llegadosPorRotacion.delete(idNuevo);
   v.loadURL('app://local/index.html?id=' + encodeURIComponent(idNuevo) + (porRotacion ? '&rotacion=1' : ''));
   return true;
@@ -1132,7 +1139,8 @@ async function decirDialogo(a, b, lineas) {
 }
 
 // ---------- Cursor ----------
-// Cuatro veces por segundo; solo se envía a las ventanas cerca del cursor.
+// Cada 80 ms (así el personaje recibe el clic en cuanto le pasas el ratón);
+// solo se envía a las ventanas cerca del cursor.
 // También se manda la posición dentro de la ventana: así el personaje deja
 // de ser "transparente al ratón" cuando arrastras un archivo encima (en un
 // arrastre de Windows la página no recibe movimientos del ratón).
@@ -1165,7 +1173,7 @@ function seguirCursor() {
       if (cerca) { lejos.delete(id); v.webContents.send('cursor', { dx, dy, ...local }); }
       else if (!lejos.has(id)) { lejos.add(id); v.webContents.send('cursor', { dx: 9999, dy: 9999 }); }
     }
-  }, process.platform === 'linux' ? 80 : 250);
+  }, 80);
 }
 
 // ---------- Subirse a las ventanas ----------
@@ -1283,7 +1291,7 @@ ipcMain.handle('obtener-estado', (e) => {
   const id = idDe(e);
   return id ? estadoPublico(id) : estadoAjustes();
 });
-ipcMain.on('ignorar-mouse', (e, ignorar) => { const v = ventanas.get(idDe(e)); v?.setIgnoreMouseEvents(ignorar, { forward: true }); });
+ipcMain.on('ignorar-mouse', (e, ignorar) => { const v = ventanas.get(idDe(e)); v?.setIgnoreMouseEvents(ignorar, REENVIO_RATON); });
 ipcMain.on('mover-ventana', (e, { dx, dy }) => {
   const id = idDe(e);
   const v = ventanas.get(id);
@@ -1992,6 +2000,30 @@ async function capturasDePrueba(dir) {
   const guardar = async (win, nombre) => fs.writeFileSync(path.join(dir, nombre), (await win.webContents.capturePage()).toPNG());
   const log = [];
   await esperar(3000);
+  if (process.env.ASISTENTE_PRUEBA_RATON) {
+    // Sin el gancho global: el cursor sobre la figura hace que la ventana
+    // reciba el ratón, y sobre lo transparente lo vuelva a ignorar.
+    const anotar = (k, val) => log.push(k + ' = ' + (typeof val === 'string' ? val : JSON.stringify(val)));
+    const [id, v] = [...ventanas][0];
+    const cambios = [];
+    ipcMain.on('ignorar-mouse', (e, ignorar) => { if (e.sender === v.webContents) cambios.push(ignorar); });
+    const b = v.getBounds();
+    const { anchoPersonaje } = medidas(id);
+    await esperar(1500);
+    // Centro de la figura (columna del personaje, a media altura): debe recibir el ratón.
+    v.webContents.send('cursor', { dx: 0, dy: 0, lx: Math.round(b.width - anchoPersonaje / 2), ly: Math.round(b.height * 0.55) });
+    await esperar(400);
+    anotar('sobre la figura -> ignorar', cambios.at(-1));
+    // Esquina superior izquierda (transparente): sin mousemove no cambia, pero
+    // al salir de la ventana el renderer vuelve a ignorar.
+    v.webContents.sendInputEvent({ type: 'mouseMove', x: 2, y: 2 });
+    await esperar(400);
+    anotar('sobre lo transparente -> ignorar', cambios.at(-1));
+    anotar('cambios', cambios);
+    fs.writeFileSync(path.join(dir, 'registro.txt'), log.join('\n'));
+    app.quit();
+    return;
+  }
   if (process.env.ASISTENTE_PRUEBA_AJUSTES) {
     // Rendimiento de Ajustes con muchos personajes (usar con ASISTENTE_PERFIL).
     const anotar = (k, val) => log.push(k + ' = ' + (typeof val === 'string' ? val : JSON.stringify(val)));

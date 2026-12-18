@@ -128,6 +128,15 @@ function volverANormalLuego(ms = 8000) {
 // cuadro actual unas veces por segundo, en miniatura (160 px de ancho).
 
 let temporizadorMascaraVideo = null;
+// Leer la silueta de un cuadro obliga a copiarlo de la tarjeta de video al
+// procesador: hacerlo cada 0,4 s duplicaba lo que gasta un personaje de video.
+// Solo se lee mientras se aprende el recorte (los primeros segundos del video)
+// y mientras el ratón está cerca (para saber si los clics caen en la figura).
+let aprendiendoRecorteHasta = 0;
+let cursorCercaHasta = 0;
+let horaMascara = 0;
+const siluetaNecesaria = () => Date.now() < aprendiendoRecorteHasta || Date.now() < cursorCercaHasta;
+function revisarSilueta() { if (siluetaNecesaria()) actualizarMascaraVideo(); }
 const lienzoMascara = new OffscreenCanvas(1, 1);
 const ctxMascara = lienzoMascara.getContext('2d', { willReadFrequently: true });
 
@@ -140,6 +149,7 @@ async function ponerVideo(url) {
   if (video.dataset.url !== url) {
     video.dataset.url = url;
     recorteVideo = null; // se vuelve a calcular para el video nuevo
+    aprendiendoRecorteHasta = Date.now() + 12000;
     video.src = url;
     await new Promise((resolve) => {
       const listo = () => { video.removeEventListener('loadeddata', listo); video.removeEventListener('error', listo); resolve(); };
@@ -173,6 +183,7 @@ function actualizarMascaraVideo() {
   ctxMascara.clearRect(0, 0, ancho, alto);
   ctxMascara.drawImage(video, 0, 0, ancho, alto);
   const px = ctxMascara.getImageData(0, 0, ancho, alto).data;
+  horaMascara = Date.now();
   const datos = new Uint8Array(ancho * alto);
   for (let i = 0; i < datos.length; i++) datos[i] = px[i * 4 + 3] > 40 ? 1 : 0;
   mascara = { ancho, alto, datos };
@@ -242,7 +253,7 @@ function actualizarReproduccion() {
   if (reproducir && video.paused) video.play().catch(() => {});
   else if (!reproducir && !video.paused) video.pause();
   clearInterval(temporizadorMascaraVideo);
-  temporizadorMascaraVideo = reproducir ? setInterval(actualizarMascaraVideo, 400) : null;
+  temporizadorMascaraVideo = reproducir ? setInterval(revisarSilueta, 400) : null;
   if (!reproducir) actualizarMascaraVideo();
 }
 document.addEventListener('visibilitychange', actualizarReproduccion);
@@ -537,6 +548,11 @@ api.alDormir((d) => d ? dormir() : despertar());
 
 api.alCursor(({ dx, dy, lx, ly }) => {
   const d = Math.hypot(dx, dy);
+  // Ratón dentro de la ventana o cerca del personaje: hace falta la silueta.
+  if (lx !== undefined || d < 350) {
+    cursorCercaHasta = Date.now() + 1500;
+    if (modoVideo && Date.now() - horaMascara > 400) actualizarMascaraVideo();
+  }
   inclinarCursor = !estado?.ahorro && d < 420 && d > 30 ? Math.max(-1, Math.min(1, dx / 420)) * 0.35 : 0;
   // Cursor sobre la figura: se deja de ignorar el ratón. Así funciona soltar
   // archivos encima (durante un arrastre la página no recibe mousemove).
@@ -741,6 +757,10 @@ window.addEventListener('mousemove', (e) => {
       }
     }
     return;
+  }
+  if (modoVideo) {
+    cursorCercaHasta = Date.now() + 1500;
+    if (Date.now() - horaMascara > 400) actualizarMascaraVideo();
   }
   const enFigura = sobreFigura(e.clientX, e.clientY);
   const enInteractivo = !!e.target.closest?.('.interactivo');

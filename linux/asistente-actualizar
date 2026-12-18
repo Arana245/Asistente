@@ -20,6 +20,21 @@ verde() { printf '\033[32m%s\033[0m\n' "$*"; }
 preguntar() { local r; [ -t 0 ] || return 0; read -rp "$1 [S/n] " r; [[ ! "$r" =~ ^[nN] ]]; }
 fallar() { rojo "$*"; [ -t 0 ] && read -rp "Pulsa Enter para cerrar…" _ || true; exit 1; }
 
+# Hyprland: incluir las reglas del Asistente (flotar, sin bordes, atajos).
+# Se revisa siempre, también cuando ya tienes la última versión.
+revisar_hyprland() {
+  local conf="${XDG_CONFIG_HOME:-$HOME/.config}/hypr/hyprland.conf"
+  local reglas="/usr/share/asistente/hyprland.conf"
+  [ -f "$conf" ] && [ -f "$reglas" ] || return 0
+  grep -qF "$reglas" "$conf" && return 0
+  if preguntar "¿Agrego las reglas del Asistente a tu hyprland.conf?"; then
+    printf '\n# Asistente de escritorio\nsource = %s\n' "$reglas" >> "$conf"
+    verde "Agregué 'source = $reglas' a $conf (Hyprland lo recarga solo)."
+  else
+    echo "Si las quieres después, agrega a $conf:  source = $reglas"
+  fi
+}
+
 revisar=0; forzar=0
 for a in "$@"; do
   case "$a" in
@@ -51,6 +66,7 @@ nueva="${etiqueta#v}"
 echo "Instalada: ${instalada:-ninguna} · En GitHub: $nueva"
 if [ -n "$instalada" ] && [ "$forzar" -eq 0 ] && [ "$(vercmp "$nueva" "$instalada")" -le 0 ]; then
   verde "Ya tienes la última versión."
+  [ "$revisar" -eq 1 ] || revisar_hyprland
   exit 0
 fi
 if [ "$revisar" -eq 1 ]; then verde "Hay una versión nueva: $nueva. Instálala con: asistente-actualizar"; exit 0; fi
@@ -100,17 +116,7 @@ fi
 
 verde "Listo: Asistente $nueva instalado. Tus personajes y ajustes se conservaron."
 
-# Hyprland: incluir las reglas del Asistente (flotar, sin bordes, atajos).
-conf="${XDG_CONFIG_HOME:-$HOME/.config}/hypr/hyprland.conf"
-reglas="/usr/share/asistente/hyprland.conf"
-if [ -f "$conf" ] && [ -f "$reglas" ] && ! grep -qF "$reglas" "$conf"; then
-  if preguntar "¿Agrego las reglas del Asistente a tu hyprland.conf?"; then
-    printf '\n# Asistente de escritorio\nsource = %s\n' "$reglas" >> "$conf"
-    verde "Agregué 'source = $reglas' a $conf (Hyprland lo recarga solo)."
-  else
-    echo "Si las quieres después, agrega a $conf:  source = $reglas"
-  fi
-fi
+revisar_hyprland
 (setsid asistente >/dev/null 2>&1 &)
 echo "Abrí el Asistente."
 [ -t 0 ] && read -rp "Pulsa Enter para cerrar…" _ || true
