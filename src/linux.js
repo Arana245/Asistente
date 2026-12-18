@@ -270,23 +270,76 @@ async function clientesPropios() {
   } catch { return {}; }
 }
 
-// Pone a un personaje como debe estar, sin depender de las reglas de
-// hyprland.conf: flotando, fijo en todos los escritorios, sin borde, sombra,
-// desenfoque ni atenuado, y en la posición y el tamaño exactos que pide la app.
-// (Los nombres de las propiedades cambiaron entre versiones de Hyprland: se
-// mandan las variantes conocidas; las que no existen se ignoran.)
+// Hyprland 0.55 y posteriores reciben las órdenes en Lua
+// ("dispatch hl.dsp.window.move({ … })"); las versiones anteriores, en texto
+// ("dispatch movewindowpixel exact …"). Se empieza con texto y, si Hyprland
+// responde con un error de Lua, se cambia a Lua y se recuerda. Para cada orden
+// hay varias formas posibles (la documentación de Lua todavía cambia): se usa
+// la primera que Hyprland acepte ("ok") y se recuerda cuál fue.
+let sintaxis = 'texto';
+const esOk = (r) => /^\s*ok\b/i.test(r);
+const esErrorLua = (r) => /hl\.dispatch|expected near|in lua/i.test(r);
+
+// Sin borde, sombra, desenfoque ni atenuado. Los nombres cambiaron entre
+// versiones: se mandan las variantes conocidas y se ignoran las que no existan.
 const PROPIEDADES = [
   'noborder 1', 'forcenoborder 1', 'bordersize 0', 'rounding 0',
   'noblur 1', 'forcenoblur 1', 'noshadow 1', 'forcenoshadow 1',
   'nodim 1', 'forcenodim 1', 'noanim 1', 'forcenoanims 1',
 ];
+const PROPIEDADES_LUA = [['border_size', '0'], ['rounding', '0'], ['no_blur', 'true'], ['no_shadow', 'true'], ['no_dim', 'true'], ['no_anim', 'true']];
+const ACCIONES_LUA = ['set', 'enable', 'on']; // "fijar" sin alternar (según la versión)
+
+const FORMAS = {
+  texto: {
+    flotar: (w) => [`dispatch setfloating ${w}`],
+    fijar: (w) => [`dispatch pin ${w}`], // alterna: solo se manda si no está fijo
+    tamano: (w, a, h) => [`dispatch resizewindowpixel exact ${a} ${h},${w}`],
+    mover: (w, x, y) => [`dispatch movewindowpixel exact ${x} ${y},${w}`],
+    propiedades: (w) => PROPIEDADES.map(p => `setprop ${w} ${p}`),
+  },
+  lua: {
+    flotar: (w) => ACCIONES_LUA.map(a => `dispatch hl.dsp.window.float({ action = "${a}", window = "${w}" })`),
+    fijar: (w) => ACCIONES_LUA.map(a => `dispatch hl.dsp.window.pin({ action = "${a}", window = "${w}" })`),
+    tamano: (w, a, h) => [`dispatch hl.dsp.window.resize({ x = ${a}, y = ${h}, relative = false, window = "${w}" })`],
+    mover: (w, x, y) => [`dispatch hl.dsp.window.move({ x = ${x}, y = ${y}, relative = false, window = "${w}" })`],
+    propiedades: (w) => PROPIEDADES_LUA.flatMap(([p, v]) => [
+      `dispatch hl.dsp.window.set_prop({ window = "${w}", prop = "${p}", value = ${v} })`,
+      `dispatch hl.dsp.set_prop({ window = "${w}", prop = "${p}", value = ${v} })`,
+    ]),
+  },
+};
+const elegida = { texto: {}, lua: {} }; // operación -> índice de la forma que funcionó
+
+// Manda una orden probando sus formas; true si Hyprland la aceptó.
+async function ordenar(op, ...args) {
+  const formas = FORMAS[sintaxis][op](...args);
+  const desde = elegida[sintaxis][op] ?? 0;
+  for (let i = desde; i < formas.length; i++) {
+    const r = await hyprctl(formas[i]);
+    if (esOk(r)) { elegida[sintaxis][op] = i; return true; }
+    if (sintaxis === 'texto' && esErrorLua(r)) { sintaxis = 'lua'; return ordenar(op, ...args); }
+  }
+  return false;
+}
+// Las propiedades: todas las variantes, sin importar cuáles fallen.
+async function ponerPropiedades(w) {
+  for (const o of FORMAS[sintaxis].propiedades(w)) {
+    const r = await hyprctl(o);
+    if (sintaxis === 'texto' && esErrorLua(r)) { sintaxis = 'lua'; return ponerPropiedades(w); }
+  }
+}
+
 // Lo que ya se sabe de cada ventana, para no pedirle a Hyprland la lista de
 // todas las ventanas (j/clients) en cada movimiento: al arrastrar a un
 // personaje eran decenas de consultas por segundo.
-// título -> { address, floating, pinned, geo: 'x y w h', hora }
+// título -> { address, floating, pinned, geo: 'x y w h', hora, preparada }
 const conocidas = new Map();
 const REVISAR_CADA = 15000; // cada tanto se vuelve a preguntar (por si el usuario la cambió)
 
+// Pone a un personaje como debe estar, sin depender de las reglas de la
+// configuración de Hyprland: flotando, fijo en todos los escritorios, sin
+// borde ni efectos, y en la posición y el tamaño exactos que pide la app.
 async function acomodarEnHyprland(titulo, b) {
   if (!esHyprland) return false;
   let info = conocidas.get(titulo);
@@ -301,28 +354,22 @@ async function acomodarEnHyprland(titulo, b) {
     };
     conocidas.set(titulo, info);
   }
-  const dir = `address:${info.address}`;
-  if (!info.preparada) {
-    // Una sola vez por ventana y una por una: si una propiedad no existe en
-    // esta versión de Hyprland, las demás igual se aplican.
-    info.preparada = true;
-    for (const p of PROPIEDADES) await hyprctl(`setprop ${dir} ${p}`);
-  }
-  const ordenes = [];
-  if (!info.floating) { ordenes.push(`dispatch setfloating ${dir}`); info.floating = true; }
-  if (!info.pinned) { ordenes.push(`dispatch pin ${dir}`); info.pinned = true; }
-  const x = Math.round(b.x), y = Math.round(b.y), w = Math.round(b.width), h = Math.round(b.height);
-  const geo = `${x} ${y} ${w} ${h}`;
+  const w = `address:${info.address}`;
+  if (!info.floating && await ordenar('flotar', w)) info.floating = true;
+  if (!info.pinned && await ordenar('fijar', w)) info.pinned = true;
+  if (!info.preparada) { info.preparada = true; await ponerPropiedades(w); }
+  const x = Math.round(b.x), y = Math.round(b.y), ancho = Math.round(b.width), alto = Math.round(b.height);
+  const geo = `${x} ${y} ${ancho} ${alto}`;
   if (geo !== info.geo) {
-    if (info.geo.split(' ').slice(2).join(' ') !== `${w} ${h}`) ordenes.push(`dispatch resizewindowpixel exact ${w} ${h},${dir}`);
-    ordenes.push(`dispatch movewindowpixel exact ${x} ${y},${dir}`);
+    if (info.geo.split(' ').slice(2).join(' ') !== `${ancho} ${alto}`) await ordenar('tamano', w, ancho, alto);
+    await ordenar('mover', w, x, y);
     info.geo = geo;
   }
-  // Todo junto en una sola conexión (lo mismo que `hyprctl --batch`).
-  if (ordenes.length) await hyprctl(ordenes.length === 1 ? ordenes[0] : '[[BATCH]]' + ordenes.join(';'));
   return true;
 }
 
 function olvidarEnHyprland(titulo) { conocidas.delete(titulo); }
 
-module.exports = { medir, tecla, listarApps, abrirApp, inicioAutomatico, temperaturas, esHyprland, cursorHyprland, acomodarEnHyprland, olvidarEnHyprland, hyprctl };
+const sintaxisHyprland = () => sintaxis; // (para pruebas y diagnóstico)
+
+module.exports = { sintaxisHyprland, medir, tecla, listarApps, abrirApp, inicioAutomatico, temperaturas, esHyprland, cursorHyprland, acomodarEnHyprland, olvidarEnHyprland, hyprctl };
