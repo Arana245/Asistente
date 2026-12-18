@@ -263,9 +263,11 @@ function crearVentana(id) {
   });
 
   let temporizador = null;
+  v.idPersonaje = id; // cambia si la ventana se reutiliza (ver reutilizarVentana)
   v.on('move', () => {
     clearTimeout(temporizador);
     temporizador = setTimeout(() => {
+      const id = v.idPersonaje;
       if (v.isDestroyed() || asiento?.id === id) return; // sobre una ventana: no se guarda
       const b = v.getBounds();
       // Se guarda la posición del personaje (sin el espacio del chat).
@@ -275,7 +277,9 @@ function crearVentana(id) {
     }, 800);
   });
   v.on('closed', () => {
-    ventanas.delete(id); chatsAbiertos.delete(id);
+    const id = v.idPersonaje;
+    if (ventanas.get(id) === v) ventanas.delete(id);
+    chatsAbiertos.delete(id);
     if (asiento?.id === id) { asiento = null; ayudante.seguir(0); }
   });
   ventanas.set(id, v);
@@ -720,6 +724,27 @@ function posicionHeredada(idViejo, idNuevo) {
   return c.posiciones[idViejo] ? { ...c.posiciones[idViejo] } : null;
 }
 
+// Linux: en vez de cerrar la ventana y abrir otra (el gestor de ventanas,
+// p. ej. Hyprland, pondría la nueva donde quisiera), se reutiliza la misma
+// ventana, que ya está en su lugar, y se carga en ella al personaje nuevo.
+function reutilizarVentana(idViejo, idNuevo, pos) {
+  const v = ventanas.get(idViejo);
+  if (!v || v.isDestroyed() || chatsAbiertos.has(idViejo) || asiento?.id === idViejo) return false;
+  ventanas.delete(idViejo);
+  llegadaEnPantalla.delete(idViejo);
+  for (const s of [ocultosHorarioDescanso, ocultosPantallaCompleta]) if (s.delete(idViejo)) s.add(idNuevo);
+  v.idPersonaje = idNuevo;
+  ventanas.set(idNuevo, v);
+  llegadaEnPantalla.set(idNuevo, Date.now());
+  const { anchoPersonaje, alto } = medidas(idNuevo);
+  const b = v.getBounds();
+  v.setBounds({ x: pos ? pos.x : b.x, y: pos ? pos.y : b.y + b.height - alto, width: anchoPersonaje, height: alto });
+  v.setIgnoreMouseEvents(true, { forward: true });
+  const porRotacion = llegadosPorRotacion.delete(idNuevo);
+  v.loadURL('app://local/index.html?id=' + encodeURIComponent(idNuevo) + (porRotacion ? '&rotacion=1' : ''));
+  return true;
+}
+
 // Pone al personaje personajeNuevo en el lugar de idViejo, parado en el mismo punto.
 function reemplazarEnPantalla(lugar, idViejo, personajeNuevo) {
   const c = config();
@@ -729,6 +754,7 @@ function reemplazarEnPantalla(lugar, idViejo, personajeNuevo) {
   c.enPantalla[lugar] = idNuevo;
   if (ultimaUsada === idViejo) ultimaUsada = idNuevo; // el mismo lugar sigue siendo el de referencia
   llegadosPorRotacion.add(idNuevo);
+  if (process.platform === 'linux') reutilizarVentana(idViejo, idNuevo, pos);
   ultimaRotacion = Date.now(); // el cambio automático vuelve a contar desde aquí
   datos.guardar();
   sincronizarVentanas();
