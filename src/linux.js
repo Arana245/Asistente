@@ -225,17 +225,32 @@ function inicioAutomatico(activo, ejecutable, args = []) {
 // nunca se enteraría de que el ratón está encima. Hyprland sí lo sabe y lo
 // dice por su socket (lo mismo que `hyprctl cursorpos`).
 const net = require('net');
-const esHyprland = !!process.env.HYPRLAND_INSTANCE_SIGNATURE;
-
+// Dónde está el socket de Hyprland. Normalmente lo dice la variable
+// HYPRLAND_INSTANCE_SIGNATURE, pero si la app la abre algo que no la pasa
+// (un inicio automático, un lanzador…) falta: entonces se busca la sesión de
+// Hyprland más reciente en /run/user/<uid>/hypr (o /tmp/hypr).
 function socketHyprland() {
   const firma = process.env.HYPRLAND_INSTANCE_SIGNATURE;
-  const candidatos = [
-    process.env.ASISTENTE_HYPR_SOCKET, // (pruebas)
-    process.env.XDG_RUNTIME_DIR && path.join(process.env.XDG_RUNTIME_DIR, 'hypr', firma, '.socket.sock'),
-    path.join('/tmp/hypr', firma, '.socket.sock'),
-  ].filter(Boolean);
-  return candidatos.find(p => fs.existsSync(p)) || null;
+  const runtime = process.env.XDG_RUNTIME_DIR || (typeof process.getuid === 'function' ? `/run/user/${process.getuid()}` : null);
+  const candidatos = [process.env.ASISTENTE_HYPR_SOCKET]; // (pruebas)
+  if (firma) candidatos.push(runtime && path.join(runtime, 'hypr', firma, '.socket.sock'), path.join('/tmp/hypr', firma, '.socket.sock'));
+  const directo = candidatos.filter(Boolean).find(p => fs.existsSync(p));
+  if (directo) return directo;
+  for (const base of [runtime && path.join(runtime, 'hypr'), '/tmp/hypr'].filter(Boolean)) {
+    const sesiones = listar(base)
+      .map(d => path.join(base, d, '.socket.sock'))
+      .filter(p => fs.existsSync(p))
+      .map(p => { try { return { p, hora: fs.statSync(path.dirname(p)).mtimeMs }; } catch { return null; } })
+      .filter(Boolean)
+      .sort((a, b) => b.hora - a.hora);
+    if (sesiones.length) return sesiones[0].p;
+  }
+  return null;
 }
+
+const esHyprland = process.platform === 'linux' || process.env.ASISTENTE_HYPR_SOCKET
+  ? !!process.env.HYPRLAND_INSTANCE_SIGNATURE || !!socketHyprland()
+  : false;
 
 let rutaSocket;
 // Manda una orden al socket de Hyprland (lo mismo que `hyprctl <orden>`) y
@@ -372,4 +387,4 @@ function olvidarEnHyprland(titulo) { conocidas.delete(titulo); }
 
 const sintaxisHyprland = () => sintaxis; // (para pruebas y diagnóstico)
 
-module.exports = { sintaxisHyprland, medir, tecla, listarApps, abrirApp, inicioAutomatico, temperaturas, esHyprland, cursorHyprland, acomodarEnHyprland, olvidarEnHyprland, hyprctl };
+module.exports = { socketHyprland, sintaxisHyprland, medir, tecla, listarApps, abrirApp, inicioAutomatico, temperaturas, esHyprland, cursorHyprland, acomodarEnHyprland, olvidarEnHyprland, hyprctl };

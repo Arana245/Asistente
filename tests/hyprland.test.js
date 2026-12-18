@@ -88,3 +88,27 @@ test('Hyprland con Lua (0.55+): cambia de sintaxis solo y prueba otra forma si u
     assert.deepEqual(recibidas, [`dispatch hl.dsp.window.move({ x = 100, y = 260, relative = false, ${w} })`]);
   } finally { cerrar(); }
 });
+
+test('sin HYPRLAND_INSTANCE_SIGNATURE: encuentra el socket de la sesión más reciente', () => {
+  const runtime = fs.mkdtempSync(path.join(os.tmpdir(), 'runtime-'));
+  for (const [firma, segundos] of [['vieja', 1000], ['nueva', 10]]) {
+    const dir = path.join(runtime, 'hypr', firma);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, '.socket.sock'), ''); // (un archivo cualquiera hace de socket)
+    const t = new Date(Date.now() - segundos * 1000);
+    fs.utimesSync(dir, t, t);
+  }
+  const antes = { firma: process.env.HYPRLAND_INSTANCE_SIGNATURE, socket: process.env.ASISTENTE_HYPR_SOCKET, runtime: process.env.XDG_RUNTIME_DIR };
+  delete process.env.HYPRLAND_INSTANCE_SIGNATURE;
+  delete process.env.ASISTENTE_HYPR_SOCKET;
+  process.env.XDG_RUNTIME_DIR = runtime;
+  try {
+    delete require.cache[require.resolve('../src/linux')];
+    const linux = require('../src/linux');
+    assert.equal(linux.socketHyprland(), path.join(runtime, 'hypr', 'nueva', '.socket.sock'));
+  } finally {
+    for (const [k, v] of [['HYPRLAND_INSTANCE_SIGNATURE', antes.firma], ['ASISTENTE_HYPR_SOCKET', antes.socket], ['XDG_RUNTIME_DIR', antes.runtime]]) {
+      if (v === undefined) delete process.env[k]; else process.env[k] = v;
+    }
+  }
+});
