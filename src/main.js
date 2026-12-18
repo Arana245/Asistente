@@ -202,7 +202,11 @@ function idDe(evento) {
   return null;
 }
 
+// Personajes que el usuario movió justo al aparecer (ver crearVentana).
+const movidosPorUsuario = new Set();
+
 function crearVentana(id) {
+  movidosPorUsuario.delete(id);
   const { anchoPersonaje, alto } = medidas(id);
   const area = screen.getPrimaryDisplay().workArea;
   let { x, y } = config().posiciones[id] || {};
@@ -233,12 +237,29 @@ function crearVentana(id) {
     v.on('page-title-updated', (e) => e.preventDefault());
   }
   // Los que llegan por un cambio al azar entran sin el saludo de bienvenida.
+  let posPedida = null; // dónde debe aparecer (ver "Linux" en ready-to-show)
   const porRotacion = llegadosPorRotacion.delete(id);
   v.loadURL('app://local/index.html?id=' + encodeURIComponent(id) + (porRotacion ? '&rotacion=1' : ''));
   v.once('ready-to-show', () => {
     if (avisos.ocultarPersonajes()) { ocultosHorarioDescanso.add(id); v.hide(); }
     else if (enPantallaCompleta && config().pantallaCompleta.ocultar) { ocultosPantallaCompleta.add(id); v.hide(); }
     else v.showInactive();
+    // Linux (Hyprland y otros gestores): al aparecer, el gestor de ventanas
+    // ignora la posición pedida y la pone donde quiere (centrada, todas juntas).
+    // Ya visible sí acepta moverla: se vuelve a poner en su lugar.
+    if (process.platform === 'linux') {
+      const recolocar = () => {
+        if (v.isDestroyed() || asiento?.id === id || !posPedida || movidosPorUsuario.has(id)) return;
+        // Con XWayland, Electron puede no enterarse de que el gestor la movió y
+        // creer que ya está en su lugar (y no mandaría nada): se mueve 1 px y
+        // de vuelta para que la orden llegue siempre.
+        const { x: px, y: py } = posPedida;
+        v.setPosition(px + 1, py);
+        v.setPosition(px, py);
+      };
+      setTimeout(() => { posPedida = null; }, 1500); // después ya manda el usuario
+      for (const ms of [60, 250, 700]) setTimeout(recolocar, ms);
+    }
   });
 
   let temporizador = null;
@@ -260,6 +281,7 @@ function crearVentana(id) {
   ventanas.set(id, v);
   llegadaEnPantalla.set(id, Date.now());
   asegurarVisible(v);
+  posPedida = { x: v.getBounds().x, y: v.getBounds().y }; // (ya ajustada a la pantalla)
   return v;
 }
 
@@ -1209,6 +1231,7 @@ ipcMain.on('mover-ventana', (e, { dx, dy }) => {
   const id = idDe(e);
   const v = ventanas.get(id);
   if (!v) return;
+  movidosPorUsuario.add(id); // (Linux: ya no se recoloca al aparecer)
   // Si está sobre una ventana: caminar por el borde actualiza su lugar;
   // arrastrarla hacia arriba o abajo la baja.
   if (asiento?.id === id) {
