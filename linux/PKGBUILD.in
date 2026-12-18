@@ -1,0 +1,38 @@
+# Asistente de escritorio para Arch Linux. Lo genera `asistente-actualizar`
+# (versión pública de GitHub) o `npm run dist:linux` (compilación personal).
+pkgname=asistente-escritorio
+pkgver=@VERSION@
+pkgrel=@PKGREL@
+pkgdesc="Asistente de escritorio con personajes"
+arch=('x86_64')
+url="https://github.com/Arana245/Asistente"
+license=('MIT')
+depends=('gtk3' 'nss' 'alsa-lib' 'libxss' 'libxtst' 'libnotify' 'libsecret' 'at-spi2-core' 'xdg-utils' 'curl')
+optdepends=('playerctl: pausar y cambiar canciones'
+            'libpulse: subir y bajar el volumen (pactl, también con PipeWire)'
+            'nvidia-utils: uso y temperatura de tarjetas NVIDIA'
+            'gnome-shell-extension-appindicator: icono en la bandeja en GNOME')
+# Reemplaza a la primera compilación personal, que se llamaba así.
+provides=('asistente-escritorio-personal')
+conflicts=('asistente-escritorio-personal')
+replaces=('asistente-escritorio-personal')
+options=('!strip' '!debug')
+source=("@TAR@")
+noextract=("@TAR@")
+sha256sums=('@SHA256@')
+
+package() {
+  install -d "$pkgdir/opt/asistente"
+  bsdtar -xf "$srcdir/@TAR@" -C "$pkgdir/opt/asistente" --strip-components=1
+  local r="$pkgdir/opt/asistente/resources/linux"
+  # Si el paquete se armó en Windows se pierden los permisos: se ponen aquí.
+  chmod 755 "$pkgdir/opt/asistente/asistente" "$r/asistente-actualizar"
+  if [ -f "$pkgdir/opt/asistente/chrome_crashpad_handler" ]; then chmod 755 "$pkgdir/opt/asistente/chrome_crashpad_handler"; fi
+  if [ -f "$pkgdir/opt/asistente/chrome-sandbox" ]; then chmod 4755 "$pkgdir/opt/asistente/chrome-sandbox"; fi
+  install -d "$pkgdir/usr/bin"
+  ln -s /opt/asistente/asistente "$pkgdir/usr/bin/asistente"
+  ln -s /opt/asistente/resources/linux/asistente-actualizar "$pkgdir/usr/bin/asistente-actualizar"
+  install -Dm644 "$r/asistente.desktop" "$pkgdir/usr/share/applications/asistente.desktop"
+  install -Dm644 "$r/asistente.png" "$pkgdir/usr/share/pixmaps/asistente.png"
+  install -Dm644 "$r/hyprland.conf" "$pkgdir/usr/share/asistente/hyprland.conf"
+}

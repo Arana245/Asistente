@@ -301,6 +301,40 @@ function sembrarIniciales() {
   });
 }
 
+// Compilación personal con personajes incluidos: la primera vez (si todavía
+// no hay personajes) se copian del paquete con sus nombres, personalidades,
+// expresiones, favoritos y selección para el cambio al azar. Solo una vez:
+// si luego borras personajes, no vuelven a aparecer.
+const CAMPOS_PERSONAJE = ['id', 'nombre', 'personalidad', 'estilo', 'temas', 'archivo', 'expresiones', 'favorito', 'enRotacion', 'proporcion', 'transparente'];
+function sembrarPrecargados(dir) {
+  if (config.personajes.length || config.precargadosImportados) return 0;
+  let paquete;
+  try { paquete = JSON.parse(fs.readFileSync(path.join(dir, 'personajes.json'), 'utf8')); } catch { return 0; }
+  fs.mkdirSync(DIR_PERSONAJES, { recursive: true });
+  const nombreSeguro = (n) => /^[\w.-]{1,80}$/.test(n) && !n.includes('..');
+  let importados = 0;
+  for (const original of paquete.personajes || []) {
+    const p = {};
+    for (const k of CAMPOS_PERSONAJE) if (original[k] !== undefined) p[k] = original[k];
+    const archivos = [p.archivo, ...Object.values(p.expresiones || {})];
+    if (!p.id || !p.archivo || !archivos.every(a => nombreSeguro(String(a)))) continue;
+    try {
+      for (const a of archivos) fs.copyFileSync(path.join(dir, a), path.join(DIR_PERSONAJES, a));
+      p.expresiones ||= {};
+      config.personajes.push(p);
+      importados++;
+    } catch (e) { console.warn('No se pudo importar el personaje', p.nombre, e.message); }
+  }
+  const ids = new Set(config.personajes.map(p => p.id));
+  config.enPantalla = (paquete.enPantalla || []).filter(id => ids.has(id)).slice(0, 6);
+  if (!config.enPantalla.length && config.personajes[0]) config.enPantalla = [config.personajes[0].id];
+  if (paquete.rotacion) config.rotacion = { ...config.rotacion, ...paquete.rotacion };
+  if (typeof paquete.permitirRepetidos === 'boolean') config.permitirRepetidos = paquete.permitirRepetidos;
+  config.precargadosImportados = true;
+  guardar(true);
+  return importados;
+}
+
 // URL interna (protocolo app://) de una imagen de personaje.
 function urlImagen(archivo) {
   if (!archivo) return null;
@@ -528,7 +562,7 @@ module.exports = {
   guardar, nuevoId, reemplazarConfig, ganchos, memoriaDe, esVideo,
   leerApiKey, guardarApiKey, leerClaveOpenAI, guardarClaveOpenAI, cifrar, descifrar,
   leerCredencialesChatGPT, guardarCredencialesChatGPT, borrarCredencialesChatGPT, obtenerHostIdChatGPT,
-  buscarPersonaje, agregarPersonaje, eliminarPersonaje, sembrarIniciales, guardarImagen, borrarImagen, personajePublico, urlImagen,
+  buscarPersonaje, agregarPersonaje, eliminarPersonaje, sembrarIniciales, sembrarPrecargados, guardarImagen, borrarImagen, personajePublico, urlImagen,
   recordarDato, olvidarDato,
   agregarNota, marcarNota, borrarNota,
   obtenerConversacion, nuevaConversacion, recortarSiHaceFalta, guardarConversacion, borrarConversacion, borrarTodasLasConversaciones, historialVisible,

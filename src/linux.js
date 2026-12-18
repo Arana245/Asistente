@@ -1,0 +1,232 @@
+// Equivalentes para Linux de lo que en Windows hace el ayudante nativo
+// (ayudante.exe) o PowerShell. Solo se usa cuando process.platform es 'linux'.
+// - Rendimiento: CPU, memoria, disco y red desde /proc; uso de GPU AMD desde
+//   /sys; temperaturas desde los sensores del kernel (/sys/class/hwmon), que
+//   en Linux sí se pueden leer sin permisos especiales (incluida la del CPU).
+// - Música y volumen: playerctl y pactl (PipeWire o PulseAudio).
+// - Aplicaciones: los accesos .desktop del sistema, de flatpak y del usuario.
+// - Inicio automático: ~/.config/autostart.
+const os = require('os');
+const fs = require('fs');
+const path = require('path');
+const { execFile, spawn } = require('child_process');
+
+const leer = (ruta) => { try { return fs.readFileSync(ruta, 'utf8'); } catch { return ''; } };
+const listar = (dir) => { try { return fs.readdirSync(dir); } catch { return []; } };
+
+// ---------- Rendimiento ----------
+
+let previo = null; // { hora, cpu: {idle,total}, discos: {nombre: ticks}, red: {nombre: bytes} }
+
+function muestraCpu() {
+  let idle = 0, total = 0;
+  for (const c of os.cpus()) { for (const k in c.times) total += c.times[k]; idle += c.times.idle; }
+  return { idle, total };
+}
+
+function memoria() {
+  const t = leer('/proc/meminfo');
+  const v = (k) => Number((new RegExp('^' + k + ':\\s+(\\d+)', 'm').exec(t) || [])[1]);
+  const total = v('MemTotal'), libre = v('MemAvailable');
+  return total && libre ? (1 - libre / total) * 100 : (1 - os.freemem() / os.totalmem()) * 100;
+}
+
+// Discos físicos (sin particiones): milisegundos ocupados (campo io_ticks).
+function muestraDiscos() {
+  const r = {};
+  for (const l of leer('/proc/diskstats').split('\n')) {
+    const c = l.trim().split(/\s+/);
+    const nombre = c[2];
+    if (!nombre || !/^(sd[a-z]+|nvme\d+n\d+|vd[a-z]+|mmcblk\d+)$/.test(nombre)) continue;
+    r[nombre] = Number(c[12]) || 0;
+  }
+  return r;
+}
+
+// Interfaces de red (sin la local): bytes recibidos + enviados.
+function muestraRed() {
+  const r = {};
+  for (const l of leer('/proc/net/dev').split('\n').slice(2)) {
+    const [nombre, datos] = l.split(':');
+    if (!datos || nombre.trim() === 'lo') continue;
+    const c = datos.trim().split(/\s+/).map(Number);
+    r[nombre.trim()] = (c[0] || 0) + (c[8] || 0);
+  }
+  return r;
+}
+
+// Uso de GPU: AMD lo expone en /sys; para NVIDIA se usa nvidia-smi si existe.
+function usoGpuAmd() {
+  let max = null;
+  for (const card of listar('/sys/class/drm')) {
+    if (!/^card\d+$/.test(card)) continue;
+    const texto = leer(`/sys/class/drm/${card}/device/gpu_busy_percent`).trim();
+    const v = Number(texto);
+    if (texto && Number.isFinite(v)) max = Math.max(max ?? 0, v);
+  }
+  return max;
+}
+
+let hayNvidiaSmi = null;
+function nvidia() {
+  if (hayNvidiaSmi === false) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    execFile('nvidia-smi', ['--query-gpu=utilization.gpu,temperature.gpu', '--format=csv,noheader,nounits'], { timeout: 1500 }, (err, out) => {
+      if (err) { if (err.code === 'ENOENT') hayNvidiaSmi = false; resolve(null); return; }
+      hayNvidiaSmi = true;
+      const [uso, temp] = String(out).split('\n')[0].split(',').map(x => Number(x.trim()));
+      resolve({ uso, temp });
+    });
+  });
+}
+
+// Temperaturas de los sensores del kernel. Se toma el primer sensor de cada
+// chip y se le pone un nombre entendible.
+const NOMBRES_SENSOR = [
+  [/^(k10temp|coretemp|zenpower|cpu_thermal|cpu-thermal|x86_pkg_temp)$/, 'CPU'],
+  [/^(amdgpu|radeon|nouveau|i915)$/, 'GPU'],
+  [/^nvme$/, 'Disco'],
+  [/^(acpitz|pch_.*)$/, 'Placa'],
+];
+function temperaturas() {
+  const vistas = {};
+  const salida = [];
+  for (const h of listar('/sys/class/hwmon')) {
+    const base = `/sys/class/hwmon/${h}`;
+    const chip = leer(`${base}/name`).trim();
+    const nombre = (NOMBRES_SENSOR.find(([re]) => re.test(chip)) || [])[1];
+    if (!nombre) continue;
+    // Preferir el sensor del encapsulado (Tctl / Package / edge), si existe.
+    let entrada = 'temp1_input';
+    for (const f of listar(base)) {
+      const m = /^temp(\d+)_label$/.exec(f);
+      if (m && /^(Tctl|Tdie|Package id 0|edge|Composite)$/i.test(leer(`${base}/${f}`).trim())) { entrada = `temp${m[1]}_input`; break; }
+    }
+    const v = Number(leer(`${base}/${entrada}`).trim()) / 1000;
+    if (!Number.isFinite(v) || v <= 0 || v >= 130) continue;
+    vistas[nombre] = (vistas[nombre] || 0) + 1;
+    salida.push({ nombre: vistas[nombre] > 1 ? `${nombre} ${vistas[nombre]}` : nombre, valor: Math.round(v) });
+  }
+  return salida;
+}
+
+// Una medida completa (cada llamada compara con la anterior).
+async function medir() {
+  const ahora = Date.now();
+  const cpu = muestraCpu(), discos = muestraDiscos(), red = muestraRed();
+  const m = { cpu: 0, memoria: memoria(), disco: 0, red: 0, gpu: 0, temps: temperaturas(), hora: ahora };
+  if (previo) {
+    const seg = Math.max(0.5, (ahora - previo.hora) / 1000);
+    m.cpu = Math.max(0, Math.min(100, (1 - (cpu.idle - previo.cpu.idle) / Math.max(1, cpu.total - previo.cpu.total)) * 100));
+    for (const [d, ticks] of Object.entries(discos)) if (previo.discos[d] !== undefined) m.disco = Math.max(m.disco, Math.min(100, (ticks - previo.discos[d]) / (seg * 10)));
+    for (const [i, bytes] of Object.entries(red)) {
+      if (previo.red[i] === undefined) continue;
+      const mbps = Number(leer(`/sys/class/net/${i}/speed`).trim());
+      if (mbps > 0) m.red = Math.max(m.red, Math.min(100, ((bytes - previo.red[i]) * 8) / (seg * mbps * 1e6) * 100));
+    }
+  }
+  previo = { hora: ahora, cpu, discos, red };
+  const amd = usoGpuAmd();
+  if (amd !== null) m.gpu = amd;
+  const nv = await nvidia();
+  if (nv) {
+    if (Number.isFinite(nv.uso)) m.gpu = Math.max(m.gpu, nv.uso);
+    if (Number.isFinite(nv.temp) && !m.temps.some(t => t.nombre.startsWith('GPU'))) m.temps.push({ nombre: 'GPU', valor: nv.temp });
+  }
+  return m;
+}
+
+// ---------- Música y volumen ----------
+
+function tecla(nombre, veces = 1) {
+  const n = Math.max(1, Math.min(25, Math.round(veces) || 1));
+  const playerctl = { play: 'play-pause', siguiente: 'next', anterior: 'previous', detener: 'stop' };
+  if (playerctl[nombre]) { spawn('playerctl', [playerctl[nombre]], { stdio: 'ignore' }).on('error', () => {}); return; }
+  const args = nombre === 'silenciar' ? ['set-sink-mute', '@DEFAULT_SINK@', 'toggle']
+    : ['set-sink-volume', '@DEFAULT_SINK@', `${nombre === 'subir' ? '+' : '-'}${2 * n}%`];
+  spawn('pactl', args, { stdio: 'ignore' }).on('error', () => {});
+}
+
+// ---------- Aplicaciones (.desktop) ----------
+
+const CARPETAS_APPS = [
+  '/usr/share/applications', '/usr/local/share/applications',
+  '/var/lib/flatpak/exports/share/applications',
+  path.join(os.homedir(), '.local/share/applications'),
+  path.join(os.homedir(), '.local/share/flatpak/exports/share/applications'),
+];
+
+function listarApps() {
+  const apps = new Map();
+  const idioma = (process.env.LANG || 'es').slice(0, 2);
+  for (const dir of CARPETAS_APPS) {
+    for (const f of listar(dir)) {
+      if (!f.endsWith('.desktop')) continue;
+      const texto = leer(path.join(dir, f));
+      const entrada = (texto.split(/^\[/m).find(s => s.startsWith('Desktop Entry]')) || '');
+      const campo = (k) => (new RegExp('^' + k.replace(/[[\]]/g, '\\$&') + '=(.*)$', 'm').exec(entrada) || [])[1];
+      if (campo('Type') !== 'Application' || campo('NoDisplay') === 'true' || campo('Hidden') === 'true') continue;
+      const nombre = campo(`Name[${idioma}]`) || campo('Name');
+      if (nombre) apps.set(f, { Name: nombre, AppID: f.replace(/\.desktop$/, ''), ruta: path.join(dir, f) });
+    }
+  }
+  return [...apps.values()];
+}
+
+function abrirApp(app) {
+  // gtk-launch abre por id; si no está, gio launch abre el archivo .desktop.
+  const p = spawn('gtk-launch', [app.AppID], { detached: true, stdio: 'ignore' });
+  p.on('error', () => spawn('gio', ['launch', app.ruta], { detached: true, stdio: 'ignore' }).on('error', () => {}).unref());
+  p.unref();
+}
+
+// ---------- Inicio automático ----------
+
+function inicioAutomatico(activo, ejecutable, args = []) {
+  const dir = path.join(os.homedir(), '.config', 'autostart');
+  const archivo = path.join(dir, 'asistente-escritorio.desktop');
+  if (!activo) { try { fs.unlinkSync(archivo); } catch { /* no existía */ } return; }
+  fs.mkdirSync(dir, { recursive: true });
+  const comillas = (s) => `"${String(s).replace(/"/g, '\\"')}"`;
+  fs.writeFileSync(archivo, [
+    '[Desktop Entry]', 'Type=Application', 'Name=Asistente',
+    `Exec=${[ejecutable, ...args].map(comillas).join(' ')}`,
+    'X-GNOME-Autostart-enabled=true', '',
+  ].join('\n'));
+}
+
+// ---------- Hyprland ----------
+// Con XWayland, el programa solo sabe dónde está el ratón cuando pasa por
+// encima de una de sus ventanas, y los personajes dejan pasar los clics:
+// nunca se enteraría de que el ratón está encima. Hyprland sí lo sabe y lo
+// dice por su socket (lo mismo que `hyprctl cursorpos`).
+const net = require('net');
+const esHyprland = !!process.env.HYPRLAND_INSTANCE_SIGNATURE;
+
+function socketHyprland() {
+  const firma = process.env.HYPRLAND_INSTANCE_SIGNATURE;
+  const candidatos = [
+    process.env.XDG_RUNTIME_DIR && path.join(process.env.XDG_RUNTIME_DIR, 'hypr', firma, '.socket.sock'),
+    path.join('/tmp/hypr', firma, '.socket.sock'),
+  ].filter(Boolean);
+  return candidatos.find(p => fs.existsSync(p)) || null;
+}
+
+let rutaSocket;
+function cursorHyprland() {
+  if (!esHyprland) return Promise.resolve(null);
+  if (rutaSocket === undefined) rutaSocket = socketHyprland();
+  if (!rutaSocket) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    let texto = '';
+    const s = net.createConnection(rutaSocket);
+    const fin = (v) => { s.destroy(); resolve(v); };
+    s.setTimeout(500, () => fin(null));
+    s.on('connect', () => s.write('j/cursorpos'));
+    s.on('data', (d) => { texto += d; });
+    s.on('end', () => { try { const { x, y } = JSON.parse(texto); fin(Number.isFinite(x) && Number.isFinite(y) ? { x, y } : null); } catch { fin(null); } });
+    s.on('error', () => fin(null));
+  });
+}
+
+module.exports = { medir, tecla, listarApps, abrirApp, inicioAutomatico, temperaturas, esHyprland, cursorHyprland };

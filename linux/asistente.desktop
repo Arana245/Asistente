@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Asistente
+Comment=Personajes que viven en tu escritorio y te ayudan
+Exec=asistente %U
+Icon=asistente
+Terminal=false
+Categories=Utility;
+StartupWMClass=Asistente

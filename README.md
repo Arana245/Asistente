@@ -14,6 +14,16 @@ Para generar el instalador otra vez después de cambiar el código: `npm run dis
 
 **Pruebas:** `npm test`. No abren ventanas ni tocan tus datos: usan una carpeta temporal.
 
+## Linux (Arch) con tus personajes
+
+`npm run dist:linux` arma una compilación **personal** para Linux con los personajes que tienes cargados (fotos, videos, nombres, favoritos): los exporta a `privado/`, compila en `dist-linux/` y deja en `dist-linux/arch/` un `PKGBUILD`. En Arch, copia esa carpeta y ejecuta `makepkg -si`. Esas carpetas están en `.gitignore` y el script nunca publica nada: **no compartas ese paquete**, porque lleva tus imágenes.
+
+Cada versión publicada incluye también `asistente-X-linux.tar.gz` (sin personajes) y su `.sha256`. Ya instalado, **`asistente-actualizar`** descarga la última versión de GitHub, comprueba su firma y la instala con `makepkg -si`, conservando tus personajes y ajustes (`--revisar` solo avisa si hay versión nueva). La app también avisa cuando hay una versión nueva y puede abrir ese comando en una terminal.
+
+**Hyprland:** agrega `source = /usr/share/asistente/hyprland.conf` a tu `hyprland.conf`: deja a los personajes flotando, sin bordes y en todos los escritorios, y trae atajos que llaman a `asistente --comandos`, `--explicar`, `--ajustes`, `--siguiente`, `--anterior` (con XWayland los atajos propios solo funcionan si el Asistente tiene el foco). La posición del ratón se pide a Hyprland por su socket, para que el personaje reciba los clics.
+
+En Linux, lo que en Windows hace el ayudante nativo se resuelve con herramientas del sistema: rendimiento y temperaturas desde `/proc` y `/sys` (incluida la del procesador), música con `playerctl`, volumen con `pactl` y aplicaciones con sus accesos `.desktop`. "Explicar la selección" usa la selección primaria de X11. En Wayland se abre con XWayland para que los personajes puedan estar siempre encima. No están disponibles: detectar pantalla completa, subirse a las ventanas y el modo enfoque.
+
 ## Abrirlo en modo desarrollo
 
 - Doble clic en **`Iniciar asistente.vbs`**, o `npm start`.

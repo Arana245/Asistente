@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# Actualiza el Asistente a la última versión publicada en GitHub
+# (github.com/Arana245/Asistente/releases). Esa versión no trae personajes:
+# los tuyos y tus ajustes están en ~/.config/asistente-escritorio y no se tocan.
+#
+# Uso: asistente-actualizar            busca e instala la versión nueva
+#      asistente-actualizar --revisar  solo dice si hay una versión nueva
+#      asistente-actualizar --forzar   reinstala aunque ya la tengas
+set -euo pipefail
+
+REPO="Arana245/Asistente"
+PAQUETE="asistente-escritorio"
+PLANTILLA="/opt/asistente/resources/linux/PKGBUILD.in"
+
+rojo() { printf '\033[31m%s\033[0m\n' "$*" >&2; }
+verde() { printf '\033[32m%s\033[0m\n' "$*"; }
+fallar() { rojo "$*"; [ -t 0 ] && read -rp "Pulsa Enter para cerrar…" _ || true; exit 1; }
+
+revisar=0; forzar=0
+for a in "$@"; do
+  case "$a" in
+    --revisar) revisar=1 ;;
+    --forzar) forzar=1 ;;
+    -h|--help) sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) fallar "Opción desconocida: $a (usa --help)" ;;
+  esac
+done
+
+[ "$(id -u)" -ne 0 ] || fallar "Ejecútalo con tu usuario, sin sudo (al instalar te pedirá la contraseña)."
+command -v curl >/dev/null || fallar "Falta curl: sudo pacman -S curl"
+
+# Versión instalada (también la de la primera compilación personal).
+instalada=""
+for p in "$PAQUETE" asistente-escritorio-personal; do
+  v=$(pacman -Q "$p" 2>/dev/null | awk '{print $2}') || true
+  if [ -n "$v" ]; then instalada="${v%-*}"; break; fi
+done
+
+echo "Buscando la última versión en GitHub…"
+# /releases/latest redirige a /releases/tag/vX.Y.Z (sin usar la API).
+url=$(curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/$REPO/releases/latest") \
+  || fallar "No pude conectar con GitHub."
+etiqueta="${url##*/}"
+nueva="${etiqueta#v}"
+[[ "$nueva" =~ ^[0-9]+(\.[0-9]+)*$ ]] || fallar "No encontré la última versión (respuesta: $url)."
+
+echo "Instalada: ${instalada:-ninguna} · En GitHub: $nueva"
+if [ -n "$instalada" ] && [ "$forzar" -eq 0 ] && [ "$(vercmp "$nueva" "$instalada")" -le 0 ]; then
+  verde "Ya tienes la última versión."
+  exit 0
+fi
+if [ "$revisar" -eq 1 ]; then verde "Hay una versión nueva: $nueva. Instálala con: asistente-actualizar"; exit 0; fi
+
+command -v makepkg >/dev/null || fallar "Falta makepkg: sudo pacman -S --needed base-devel"
+[ -f "$PLANTILLA" ] || fallar "No encuentro $PLANTILLA (¿está instalado el Asistente?)."
+
+dir=$(mktemp -d -t asistente-actualizar.XXXXXX)
+trap 'rm -rf "$dir"' EXIT
+cd "$dir"
+
+tar="asistente-$nueva-linux.tar.gz"
+base="https://github.com/$REPO/releases/download/$etiqueta"
+echo "Descargando $tar…"
+curl -fL --progress-bar -o "$tar" "$base/$tar" || fallar "No pude descargar $base/$tar"
+curl -fsSL -o "$tar.sha256" "$base/$tar.sha256" || fallar "No pude descargar la firma (sha256) del paquete."
+sha=$(awk '{print $1}' "$tar.sha256")
+[[ "$sha" =~ ^[0-9a-f]{64}$ ]] || fallar "La firma descargada no es válida."
+echo "$sha  $tar" | sha256sum -c --quiet || fallar "El archivo descargado no coincide con su firma: no se instala."
+
+sed -e "s|@VERSION@|$nueva|g" -e "s|@PKGREL@|1|g" -e "s|@TAR@|$tar|g" -e "s|@SHA256@|$sha|g" "$PLANTILLA" > PKGBUILD
+
+# Si el Asistente está abierto, se cierra para reemplazarlo y se vuelve a abrir.
+abierto=0
+if pgrep -x asistente >/dev/null; then
+  abierto=1
+  echo "Cerrando el Asistente…"
+  /opt/asistente/asistente --salir >/dev/null 2>&1 || true
+  for _ in $(seq 20); do pgrep -x asistente >/dev/null || break; sleep 0.5; done
+fi
+
+echo "Instalando (te pedirá tu contraseña)…"
+if ! makepkg -si; then
+  [ "$abierto" -eq 1 ] && (setsid asistente >/dev/null 2>&1 &)
+  fallar "No se pudo instalar."
+fi
+
+verde "Listo: Asistente $nueva instalado. Tus personajes y ajustes se conservaron."
+if [ "$abierto" -eq 1 ]; then (setsid asistente >/dev/null 2>&1 &); echo "Volví a abrir el Asistente."; fi
+[ -t 0 ] && read -rp "Pulsa Enter para cerrar…" _ || true

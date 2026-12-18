@@ -114,6 +114,12 @@ let cacheHora = 0;
 // Lista de apps del menú Inicio (incluye las de la Microsoft Store).
 function listarApps() {
   if (cacheApps && Date.now() - cacheHora < 10 * 60 * 1000) return Promise.resolve(cacheApps);
+  if (process.platform === 'linux') {
+    // En Linux: los accesos .desktop del sistema, de flatpak y del usuario.
+    cacheApps = require('./linux').listarApps();
+    cacheHora = Date.now();
+    return Promise.resolve(cacheApps);
+  }
   return new Promise((resolve) => {
     execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
       '[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-StartApps | Select-Object Name,AppID | ConvertTo-Json -Compress'],
@@ -146,9 +152,10 @@ async function abrirAplicacion(nombre) {
   };
   const candidatos = apps.map(a => ({ a, p: puntuar(a) })).filter(x => x.p > 0).sort((x, y) => y.p - x.p || x.a.Name.length - y.a.Name.length);
   if (!candidatos.length) {
-    return `No encontré una aplicación llamada "${nombre}" en el menú Inicio.`;
+    return `No encontré una aplicación llamada "${nombre}" en ${process.platform === 'linux' ? 'tus aplicaciones' : 'el menú Inicio'}.`;
   }
   const elegida = candidatos[0].a;
+  if (process.platform === 'linux') { require('./linux').abrirApp(elegida); return `Abrí "${elegida.Name}".`; }
   // explorer.exe shell:AppsFolder\<AppID> abre cualquier app del menú Inicio.
   spawn('explorer.exe', ['shell:AppsFolder\\' + elegida.AppID], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
   return `Abrí "${elegida.Name}".`;

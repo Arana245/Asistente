@@ -5,3 +5,7 @@ dist/
 personajes-iniciales/*
 !personajes-iniciales/LEEME.md
 nativo/ayudante.exe
+
+# Compilación personal (con tus personajes): nunca se publica
+privado/
+dist-linux/

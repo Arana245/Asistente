@@ -1,6 +1,10 @@
-# Publica una versión: al subir una etiqueta como v1.4.0, GitHub compila el
-# instalador y crea el release con el instalador, su .blockmap y latest.yml
-# (lo que usan las actualizaciones automáticas).
+# Publica una versión: al subir una etiqueta como v1.4.0, GitHub compila y
+# crea el release con:
+# - Windows: el instalador, su .blockmap y latest.yml (actualizaciones
+#   automáticas).
+# - Linux: asistente-X-linux.tar.gz y su .sha256 (lo instala el comando
+#   `asistente-actualizar` en Arch).
+# Ninguno lleva personajes: las fotos y videos de cada quien no se publican.
 #
 # Primero se crea el release como borrador y electron-builder solo sube los
 # archivos a ese borrador; al final se publica. (Si electron-builder crea el
@@ -21,43 +25,79 @@ concurrency:
   group: publicar-version
   cancel-in-progress: false
 
+env:
+  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
 jobs:
-  publicar:
+  preparar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Comprobar que la etiqueta coincide con la versión
+        run: |
+          VERSION="v$(node -p "require('./package.json').version")"
+          if [ "$VERSION" != "$GITHUB_REF_NAME" ]; then
+            echo "La etiqueta $GITHUB_REF_NAME no coincide con package.json ($VERSION)."; exit 1
+          fi
+      - name: Crear el release como borrador
+        run: |
+          if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
+              --title "Asistente ${GITHUB_REF_NAME#v}" --generate-notes
+          fi
+
+  windows:
+    needs: preparar
     runs-on: windows-latest
-    env:
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
-      - name: Comprobar que la etiqueta coincide con la versión
-        shell: bash
-        run: |
-          VERSION="v$(node -p "require('./package.json').version")"
-          if [ "$VERSION" != "$GITHUB_REF_NAME" ]; then
-            echo "La etiqueta $GITHUB_REF_NAME no coincide con package.json ($VERSION)."; exit 1
-          fi
       - name: Instalar dependencias
         run: npm ci
       - name: Pruebas
         run: npm test
-      - name: Crear el release como borrador
-        shell: bash
-        run: |
-          if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
-              --title "Asistente ${GITHUB_REF_NAME#v}" --generate-notes
-          fi
       - name: Compilar y subir los archivos al borrador
         run: npm run dist -- --publish always
-      - name: Comprobar los archivos y publicar
-        shell: bash
+
+  linux:
+    needs: preparar
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - name: Instalar dependencias
+        run: npm ci
+      - name: Pruebas
+        run: npm test
+      - name: Comprobar el script de actualización
+        run: bash -n linux/asistente-actualizar
+      - name: Compilar para Linux
+        run: npx electron-builder --linux tar.gz --x64 --publish never
+      - name: Comprobar que no lleva personajes y subirlo al borrador
         run: |
+          TAR="dist/asistente-${GITHUB_REF_NAME#v}-linux.tar.gz"
+          if tar -tzf "$TAR" | grep -q "personajes-precargados/"; then echo "El paquete lleva personajes: no se publica."; exit 1; fi
+          tar -tzf "$TAR" | grep -q "resources/linux/asistente-actualizar" || { echo "Falta asistente-actualizar en el paquete."; exit 1; }
+          (cd dist && sha256sum "$(basename "$TAR")" > "$(basename "$TAR").sha256")
+          gh release upload "$GITHUB_REF_NAME" "$TAR" "$TAR.sha256" --clobber
+
+  publicar:
+    needs: [windows, linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Comprobar los archivos y publicar
+        run: |
+          V="${GITHUB_REF_NAME#v}"
           ARCHIVOS=$(gh release view "$GITHUB_REF_NAME" --json assets --jq '[.assets[].name] | join(",")')
           echo "Archivos: $ARCHIVOS"
-          for f in "Asistente-Setup-${GITHUB_REF_NAME#v}.exe" "latest.yml"; do
+          for f in "Asistente-Setup-$V.exe" "latest.yml" "asistente-$V-linux.tar.gz" "asistente-$V-linux.tar.gz.sha256"; do
             case ",$ARCHIVOS," in *",$f,"*) ;; *) echo "Falta $f: no se publica."; exit 1;; esac
           done
           gh release edit "$GITHUB_REF_NAME" --draft=false --latest

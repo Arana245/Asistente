@@ -19,6 +19,20 @@ let alRect = () => {};
 let esperandoCopia = null;
 let ventanaActiva = null;
 
+// En Linux no hay ayudante.exe: el rendimiento y las teclas multimedia se
+// resuelven con ./linux (lee /proc y /sys; usa playerctl y pactl).
+const LINUX = process.platform === 'linux';
+let temporizadorLinux = null;
+function actualizarMedidorLinux() {
+  if (!LINUX) return;
+  if (interesados.size && !temporizadorLinux) {
+    const linux = require('./linux');
+    const tic = () => linux.medir().then(m => { ultimasMedidas = m; alMedidas(m); }).catch(e => console.warn('Medidas:', e.message));
+    tic();
+    temporizadorLinux = setInterval(tic, 2000);
+  } else if (!interesados.size && temporizadorLinux) { clearInterval(temporizadorLinux); temporizadorLinux = null; }
+}
+
 // "ventana:<hwnd>|<programa>|<l,t,r,b>|<max>|<título>" → objeto
 function leerVentana(l) {
   const partes = l.slice(8).split('|');
@@ -35,6 +49,7 @@ function ruta() {
 
 function iniciar(fn) {
   alCambio = fn || alCambio;
+  if (LINUX) return; // en Linux se usa ./linux (no hay ayudante.exe)
   const exe = ruta();
   if (!exe) { console.warn('Ayudante nativo no disponible.'); return; }
   proceso = spawn(exe, [], { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
@@ -88,6 +103,7 @@ const CARACTER = { play: 179, siguiente: 176, anterior: 177, detener: 178, subir
 function tecla(nombre, veces = 1) {
   if (!TECLAS.has(nombre)) throw new Error('Tecla no válida.');
   const n = Math.max(1, Math.min(25, Math.round(veces) || 1));
+  if (LINUX) { require('./linux').tecla(nombre, n); return; }
   if (proceso?.stdin.writable) {
     proceso.stdin.write(`${nombre}\n`.repeat(n));
     return;
@@ -102,11 +118,12 @@ function medir(quien, activo) {
   const antes = interesados.size;
   if (activo) interesados.add(quien); else interesados.delete(quien);
   if (!!antes !== !!interesados.size && proceso?.stdin.writable) proceso.stdin.write(interesados.size ? 'medir:1\n' : 'medir:0\n');
+  actualizarMedidorLinux();
 }
 
 // Una lectura puntual (para la IA): espera a que llegue una medida nueva.
 async function medidaActual() {
-  if (!proceso) throw new Error('El medidor de rendimiento no está disponible.');
+  if (!proceso && !LINUX) throw new Error('El medidor de rendimiento no está disponible.');
   if (ultimasMedidas && Date.now() - ultimasMedidas.hora < 3000) return ultimasMedidas;
   medir('consulta', true);
   const desde = Date.now();
@@ -148,6 +165,6 @@ module.exports = {
   alVentana: (fn) => { alVentana = fn; },
   alRect: (fn) => { alRect = fn; },
   ventanaActiva: () => ventanaActiva,
-  disponible: () => !!proceso,
+  disponible: () => !!proceso || LINUX,
   pantallaCompleta: () => pantallaCompleta,
 };

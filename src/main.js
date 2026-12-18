@@ -14,6 +14,13 @@ const fs = require('fs');
 // memoria ni notas. Debe ir antes de cargar ./datos.
 app.setPath('userData', path.join(app.getPath('appData'), 'asistente-escritorio'));
 
+// Linux con Wayland: se usa XWayland (X11). En Wayland una ventana no puede
+// ponerse siempre encima, dejar pasar los clics ni elegir su posición, y los
+// personajes lo necesitan. Se puede forzar otra cosa con --ozone-platform.
+if (process.platform === 'linux' && !app.commandLine.hasSwitch('ozone-platform')) {
+  app.commandLine.appendSwitch('ozone-platform', 'x11');
+}
+
 // Registro de errores: lo primero, para no perder fallos del arranque.
 const registro = require('./registro');
 registro.iniciar(app.getPath('userData'));
@@ -219,6 +226,12 @@ function crearVentana(id) {
   });
   if (config().siempreEncima) v.setAlwaysOnTop(true, 'floating');
   v.setIgnoreMouseEvents(true, { forward: true });
+  // Título fijo: en Linux las reglas del gestor de ventanas (Hyprland, i3…)
+  // reconocen a los personajes por él para dejarlos flotando y sin bordes.
+  if (process.platform === 'linux') {
+    v.setTitle('asistente-personaje');
+    v.on('page-title-updated', (e) => e.preventDefault());
+  }
   // Los que llegan por un cambio al azar entran sin el saludo de bienvenida.
   const porRotacion = llegadosPorRotacion.delete(id);
   v.loadURL('app://local/index.html?id=' + encodeURIComponent(id) + (porRotacion ? '&rotacion=1' : ''));
@@ -455,6 +468,10 @@ function abrirComandos() {
   ventanaComandos.on('closed', () => { ventanaComandos = null; });
 }
 
+// Último menú de la bandeja: en Linux se muestra también con clic derecho
+// sobre el personaje (allí Tray.popUpContextMenu no existe).
+let menuBandeja = null;
+
 function construirMenuBandeja() {
   if (!bandeja) return;
   const c = config();
@@ -462,7 +479,7 @@ function construirMenuBandeja() {
   const pomo = avisos.estadoPomodoro();
   const act = actualizador.estado();
   const menu = Menu.buildFromTemplate([
-    ...(act.fase === 'lista' ? [{ label: `⬆ Reiniciar para actualizar a la versión ${act.version}`, click: () => actualizador.instalarAhora() }, { type: 'separator' }] : []),
+    ...(act.fase === 'lista' ? [{ label: process.platform === 'linux' ? `⬆ Actualizar a la versión ${act.version} (abre una terminal)` : `⬆ Reiniciar para actualizar a la versión ${act.version}`, click: () => actualizador.instalarAhora() }, { type: 'separator' }] : []),
     { label: avisos.ocultarPersonajes() ? 'Personajes ocultos · horario activo' : algunaVisible ? 'Ocultar' : 'Mostrar', enabled: !avisos.ocultarPersonajes(), click: alternarVisibles },
     { label: '⏭  Siguiente personaje', enabled: c.personajes.length > 1 && !!c.enPantalla.length, click: () => navegarPersonaje(1) },
     { label: '⏮  Personaje anterior', enabled: c.enPantalla.length > 0 && (historiales.get(0)?.pos || 0) > 0, click: () => navegarPersonaje(-1) },
@@ -525,6 +542,7 @@ function construirMenuBandeja() {
     { type: 'separator' },
     { label: 'Salir', click: () => app.quit() },
   ]);
+  menuBandeja = menu;
   bandeja.setContextMenu(menu);
 }
 
@@ -744,6 +762,11 @@ function mostrarPersonaje(id, mostrar) {
 // Registra (o quita) el arranque con Windows apuntando al ejecutable actual:
 // el instalado si existe, o Electron + la carpeta del proyecto en desarrollo.
 function aplicarInicioConWindows() {
+  if (process.platform === 'linux') {
+    try { require('./linux').inicioAutomatico(!!config().iniciarConWindows, process.execPath, app.isPackaged ? [] : [path.resolve(app.getAppPath())]); }
+    catch (e) { console.warn('Inicio automático:', e.message); }
+    return;
+  }
   app.setLoginItemSettings({
     openAtLogin: !!config().iniciarConWindows,
     path: process.execPath,
@@ -782,6 +805,11 @@ const INSTRUCCIONES_EXPLICAR = {
 
 async function explicarSeleccion() {
   const { clipboard } = require('electron');
+  if (process.platform === 'linux') {
+    textoExplicacion = String(await clipboard.readText('selection') || '').trim().slice(0, 12000);
+    abrirVentanaExplicacion();
+    return;
+  }
   // Se guarda el portapapeles para devolverlo como estaba.
   // (En Electron reciente algunas lecturas pueden devolver promesas: se esperan.)
   const antes = { text: await clipboard.readText(), html: await clipboard.readHTML(), image: await clipboard.readImage() };
@@ -1033,10 +1061,17 @@ async function decirDialogo(a, b, lineas) {
 
 function seguirCursor() {
   const lejos = new Set();
+  // En Hyprland la posición del ratón se pide a Hyprland (ver linux.js).
+  const linux = process.platform === 'linux' ? require('./linux') : null;
+  let cursorHypr = null, pidiendo = false;
   setInterval(() => {
     if (!ventanas.size) return;
+    if (linux?.esHyprland && !pidiendo) {
+      pidiendo = true;
+      linux.cursorHyprland().then(c => { cursorHypr = c; }).finally(() => { pidiendo = false; });
+    }
     const ahorro = config().ahorro;
-    const c = screen.getCursorScreenPoint();
+    const c = cursorHypr || screen.getCursorScreenPoint();
     // (el ancho de cada personaje puede variar: se calcula dentro del ciclo)
     for (const [id, v] of ventanas) {
       if (!v.isVisible()) continue;
@@ -1051,7 +1086,7 @@ function seguirCursor() {
       if (cerca) { lejos.delete(id); v.webContents.send('cursor', { dx, dy, ...local }); }
       else if (!lejos.has(id)) { lejos.add(id); v.webContents.send('cursor', { dx: 9999, dy: 9999 }); }
     }
-  }, 250);
+  }, process.platform === 'linux' ? 80 : 250);
 }
 
 // ---------- Subirse a las ventanas ----------
@@ -1185,7 +1220,12 @@ ipcMain.on('mover-ventana', (e, { dx, dy }) => {
 });
 ipcMain.handle('chat-visible', (e, visible) => { const id = idDe(e); fijarChatVisible(id, visible); if (visible) ultimaUsada = id; return true; });
 ipcMain.on('enfocar', (e) => { const id = idDe(e); ultimaUsada = id; ventanas.get(id)?.focus(); });
-ipcMain.on('menu-contextual', () => bandeja?.popUpContextMenu());
+ipcMain.on('menu-contextual', (e) => {
+  if (process.platform === 'linux') {
+    if (!menuBandeja) construirMenuBandeja();
+    menuBandeja?.popup({ window: BrowserWindow.fromWebContents(e.sender) || undefined });
+  } else bandeja?.popUpContextMenu();
+});
 ipcMain.on('abrir-ajustes', (_e, seccion) => abrirAjustes(seccion));
 ipcMain.on('abrir-enlace', (_e, url) => { if (/^https?:\/\//.test(url)) shell.openExternal(url); });
 ipcMain.handle('obtener-limites', (e) => {
@@ -2370,17 +2410,43 @@ async function capturasDePrueba(dir) {
   app.quit();
 }
 
+// ---------- Órdenes desde la terminal ----------
+// `asistente --ajustes`, `--comandos`, `--explicar`… con la app ya abierta.
+// Sirve para atajos del gestor de ventanas (p. ej. `bind` de Hyprland): con
+// XWayland los atajos globales solo funcionan si el Asistente tiene el foco.
+const ORDENES_TERMINAL = {
+  '--ajustes': () => abrirAjustes(),
+  '--personajes': () => abrirAjustes('personajes'),
+  '--chat': () => abrirChatPrincipal(),
+  '--comandos': () => abrirComandos(),
+  '--explicar': () => explicarSeleccion(),
+  '--microfono': () => activarMicrofono(),
+  '--siguiente': () => navegarPersonaje(1),
+  '--anterior': () => navegarPersonaje(-1),
+  '--monitor': () => mostrarMonitor(!config().monitor.visible),
+  '--ocultar': () => alternarVisibles(),
+  '--salir': () => app.quit(),
+};
+function accionDeTerminal(argv = []) {
+  const orden = argv.find(a => ORDENES_TERMINAL[a]);
+  if (!orden) return false;
+  try { ORDENES_TERMINAL[orden](); } catch (e) { console.warn('Orden', orden, e.message); }
+  return true;
+}
+
 // ---------- Arranque ----------
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
+} else if (process.argv.includes('--salir')) {
+  app.quit(); // `asistente --salir` sin la app abierta: no hay nada que cerrar
 } else {
   // Clic en el icono del escritorio o de la barra de tareas con la app ya
   // abierta: muestra a los personajes y abre el chat.
-  app.on('second-instance', () => {
+  app.on('second-instance', (e, argv) => {
     if (!avisos.ocultarPersonajes()) for (const v of ventanas.values()) if (!v.isVisible()) v.showInactive();
     construirMenuBandeja();
-    abrirChatPrincipal();
+    if (!accionDeTerminal(argv)) abrirChatPrincipal();
   });
 
   app.whenReady().then(() => {
@@ -2397,6 +2463,7 @@ if (!app.requestSingleInstanceLock()) {
     if (config().iniciarConWindows) aplicarInicioConWindows();
     // Solo en modo desarrollo: el instalador ya no lleva fotos de personajes.
     if (!app.isPackaged) datos.sembrarIniciales();
+    else datos.sembrarPrecargados(path.join(process.resourcesPath, 'personajes-precargados'));
     if (!config().enPantalla.length && config().personajes[0]) { config().enPantalla = [config().personajes[0].id]; datos.guardar(); }
     sincronizarVentanas();
     // Primera vez sin personajes (otro equipo): se abre Ajustes para agregar uno.
@@ -2442,7 +2509,9 @@ if (!app.requestSingleInstanceLock()) {
     clima.iniciar({ entregar: entregarAviso });
     actualizador.iniciar({
       cambio: () => { construirMenuBandeja(); enviarEstadoAjustes(); },
-      lista: (version) => entregarAviso({ tipo: 'actualizacion', persistente: false, texto: `⬆ Ya descargué la versión ${version}. Se instalará cuando cierres el asistente (o desde el menú de la bandeja).` }),
+      lista: (version) => entregarAviso({ tipo: 'actualizacion', persistente: false, texto: process.platform === 'linux'
+        ? `⬆ Hay una versión nueva (${version}). Actualiza desde el menú de la bandeja o en una terminal con: asistente-actualizar`
+        : `⬆ Ya descargué la versión ${version}. Se instalará cuando cierres el asistente (o desde el menú de la bandeja).` }),
     });
     centroAvisos.iniciar({ entregar: entregarAviso, cambio: () => ventanaAjustes?.webContents.send('estado', estadoAjustes()) });
     calendario.iniciar({ entregar: entregarAviso, cambio: enviarEstadoAjustes });

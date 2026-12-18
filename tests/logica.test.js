@@ -167,3 +167,31 @@ test('videos WebM: se aceptan los reales y se rechazan los falsos', () => {
   assert.equal(datos.personajePublico(p).video, true);
   assert.match(datos.personajePublico(p).url, /^app:\/\/local\/personajes\/v.+\.webm\?v=\d+$/);
 });
+
+test('personajes precargados: se importan una sola vez y sin datos extra', () => {
+  const os = require('os');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'precargados-'));
+  fs.writeFileSync(path.join(dir, 'ia1.png'), 'x');
+  fs.writeFileSync(path.join(dir, 'va2.webm'), 'y');
+  fs.writeFileSync(path.join(dir, 'personajes.json'), JSON.stringify({
+    personajes: [
+      { id: 'pa1', nombre: 'Uno', archivo: 'ia1.png', favorito: true, secreto: 'no debe pasar' },
+      { id: 'pa2', nombre: 'Dos', archivo: 'va2.webm', enRotacion: false },
+      { id: 'pa3', nombre: 'Malo', archivo: '../fuera.png' }, // ruta peligrosa: se ignora
+    ],
+    enPantalla: ['pa2', 'pa9'],
+  }));
+  const respaldo = { personajes: datos.config.personajes, enPantalla: datos.config.enPantalla };
+  datos.config.personajes = [];
+  delete datos.config.precargadosImportados;
+  assert.equal(datos.sembrarPrecargados(dir), 2);
+  assert.deepEqual(datos.config.personajes.map(p => p.nombre), ['Uno', 'Dos']);
+  assert.equal(datos.config.personajes[0].secreto, undefined);
+  assert.equal(datos.config.personajes[0].favorito, true);
+  assert.deepEqual(datos.config.enPantalla, ['pa2']);
+  assert.ok(fs.existsSync(path.join(datos.DIR_PERSONAJES, 'va2.webm')));
+  // Si borras todos, no vuelven a aparecer.
+  datos.config.personajes = [];
+  assert.equal(datos.sembrarPrecargados(dir), 0);
+  Object.assign(datos.config, respaldo);
+});
